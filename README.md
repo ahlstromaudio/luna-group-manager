@@ -1,48 +1,95 @@
 # Group Manager
 
-A LUNA Add On for building, checking and using mix groups quickly. It works on any session,
-sorted by hand or by any tool. When Auto Sort has sorted the session, Group Manager reads
-Auto Sort's categories to tag tracks (and, later, to make smarter groups). It never writes
-to Auto Sort's data, and each Add On installs and works on its own.
+A LUNA Add On for building, checking and using mix groups, by Ahlstrom Audio.
 
-By Ahlstrom Audio. Needs LUNA 3.1.2 or later.
+![Group Manager's grid: tracks and folders down the side, groups across the top, dots for members](docs/grid.png)
+
+**[Download the latest release](https://github.com/ahlstromaudio/luna-group-manager/releases/latest)**
+(`luna-group-manager.lunaaddon`) and double-click it to install in LUNA 3.1.2 or later. It
+opens from Add Ons > Windows > Group Manager.
+
+## About
+
+Universal Audio's LUNA is a recording and mixing app. Its mix groups link tracks so that
+edits, volume and pan, plugins or sends move together. LUNA's own group list shows one
+group at a time. Group Manager shows every group against every track in one grid, so you can
+see at a glance what's in each group, what overlaps and what's missing, and change it by
+clicking or painting down a column.
+
+It is built on UA's [LUNA Builder SDK](https://github.com/uaudio-labs/luna-builder-sdk), which
+lets a web page talk to LUNA's engine over a local connection. It works on any session. When
+the session was sorted by Ahlstrom Audio's other Add On, Auto Sort, Group Manager reads its
+track categories; otherwise it uses LUNA's instrument detection and the track names.
+
+The plan is in [GROUP-MANAGER-SPEC.md](GROUP-MANAGER-SPEC.md). Version 0.1 covers milestones
+1 and 2 of 7.
 
 ## What's in 0.1
 
 - **Membership grid.** Tracks and buses down the side (folders open and close), groups
   across the top. Click a cell to add or remove a track. Drag down a column to change
-  several at once (one undo step). Click a folder's cell to add or remove everything inside
-  it; Option-click to add the folder bus itself. Each track carries a small tag with its
-  category: green from Auto Sort, gold from LUNA's instrument detection, grey from the name.
-- **Group headers.** Name, member count and the Edit / Mix / Plugin / Send links. Click a
-  link letter to switch it. Click the header for rename, links, color, add or remove the
-  selection, select members, move, delete. Drag headers to reorder.
-- **New group** from the selection in the grid, or in LUNA when nothing is selected here.
-  Default links are Edit and Mix (Settings).
+  several at once, as one undo step. Click a folder's cell to add or remove everything
+  inside it; Option-click to add the folder bus itself.
+- **Category tags.** Each track shows its category: green from Auto Sort, gold from LUNA's
+  instrument detection, grey from the name.
+- **Group headers.** Name, member count, whether the group is on in LUNA, and the Edit /
+  Mix / Plugin / Send links. Click a link letter to switch it. Click the header to rename,
+  change links or color, add or remove the selection, select members, move or delete (it
+  asks first). Drag headers to reorder.
+- **New group** from the selection in the grid, or LUNA's when nothing is selected here,
+  with a suggested name.
 - **Filter** rows by name, folder or category.
-- **Live.** Groups added, removed, reordered or changed in LUNA show at once. The selection
-  follows LUNA's both ways (Settings).
-- **Group colors.** LUNA groups have none, so Group Manager keeps one per group in the
-  session, for its own headers and dots.
+- **Live.** Changes made in LUNA show at once, and the selection follows LUNA's both ways.
+- **Every change is one undo step** in LUNA.
 
-Coming next (see `GROUP-MANAGER-SPEC.md`): what moves and overlap warnings, groups from
-folders, smart groups, group trim and switches, copy plugins across a group, group sets, quick
-link.
+Coming next: what moves when you touch a grouped track and warnings about overlapping groups,
+then groups from folders, smart groups, group trim and switches, copying plugins across a
+group, group sets and quick link.
 
-## Renaming and changing links
+## How it was checked
 
-LUNA's add-on API doesn't rename groups or change their links yet. Group Manager first tries
-writing the change directly. If LUNA refuses, and Settings allows it, it deletes the group and
-makes it again with the same id, members and place in the list. That takes two undo steps
-instead of one.
+- **77 tests** run against the SDK's mock engine (`npm test`), covering the grid model,
+  membership changes, rename and links, colors, and the facts layer.
+- **Checks in real LUNA.** Settings > Troubleshooting has tools that ask LUNA questions the
+  SDK's documentation doesn't answer: whether group commands undo as one step inside a
+  transaction, whether a group can be renamed in place, where LUNA keeps which groups are on,
+  and a recorder that lists every change LUNA makes while you work. The answers are recorded
+  in [CLAUDE.md](CLAUDE.md) under "Verify in LUNA".
 
-## Install
+Some things learned that way:
+
+- A raw write must go to a property's own path (`…/groups/<id>/name`). An object sent to the
+  group's path is refused, which looks like "can't rename" but isn't.
+- When a group is deleted and made again with the same id, the SDK's cache keeps the old
+  one's properties. Group Manager re-reads it.
+- LUNA keeps the escape characters in text that an Add On writes (`a"b` is stored as
+  `a\"b`). That makes LUNA's list of groups that are on impossible to write from an Add On,
+  so the on/off state is shown read-only, and group names with quotes or backslashes are
+  refused. A report to UA is drafted in [docs/ua-feedback-draft.md](docs/ua-feedback-draft.md).
+
+## Build from source
+
+Needs Node.js 22 or later, and the LUNA Builder SDK checked out next to this folder at
+`../sdk/luna-builder-sdk` (the tests load it from there; the page itself uses the copy in
+`vendor/`).
 
 ```sh
 npm install
 npm test                  # against the mock engine, no LUNA needed
-npx ua-builder install    # link into LUNA's Add Ons folder: Add Ons > Windows > Group Manager
-npx ua-builder pack       # luna-group-manager.lunaaddon
+npx ua-builder serve      # http://localhost:8790/, against a running LUNA
+npx ua-builder install    # link this folder into LUNA's Add Ons folder
+npx ua-builder pack       # build luna-group-manager.lunaaddon
 ```
 
-`npx ua-builder serve` runs it at http://localhost:8790/ against a running LUNA.
+| File | What it is |
+| --- | --- |
+| `facts.js` | Track facts with no page code: categories, subtypes, folder paths, reading Auto Sort's data |
+| `groups.js` | Groups with no page code: the grid model, membership, create, rename and links, order, colors, the LUNA checks |
+| `main.js`, `index.html` | The window: grid, settings, menus, dialogs, troubleshooting |
+| `tests/` | Vitest tests and the mock session they run against |
+| `vendor/` | UA's LUNA Builder SDK, bundled (Apache-2.0) |
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled SDK in `vendor/` is Universal Audio's, under the
+Apache License 2.0.
