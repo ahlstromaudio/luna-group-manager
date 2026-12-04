@@ -20,9 +20,3 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----
-
-vendor/luna.global.js and vendor/luna.global.js.map are Universal Audio's LUNA
-Builder SDK (@uaudio/luna-builder-sdk), licensed under the Apache License 2.0:
-see vendor/LICENSE-luna-builder-sdk and vendor/NOTICE-luna-builder-sdk. The MIT
-license above does not apply to them.
