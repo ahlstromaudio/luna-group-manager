@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "luna-builder-sdk": {
+      "source": {
+        "source": "github",
+        "repo": "uaudio-labs/luna-builder-sdk"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "ua-luna-builder@luna-builder-sdk": true
+  }
+}

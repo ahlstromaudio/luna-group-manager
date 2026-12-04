@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Group Manager</title>
+  <style>
+    :root { color-scheme: dark; --accent: #F7C449; --sel: #24364f; --cell: 26px; --row: 22px; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #151515; color: #ddd; font: 13px -apple-system, Helvetica, sans-serif; display: flex; flex-direction: column; height: 100vh; user-select: none; overflow: hidden; }
+    header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 14px 0; background: #222; border-bottom: 1px solid #333; }
+    button, select, input { font: inherit; background: #2a2a2a; color: #ddd; border: 1px solid #444; border-radius: 6px; padding: 4px 10px; }
+    input[type=text], textarea { user-select: text; }
+    button { cursor: pointer; }
+    input[type=checkbox] { padding: 0; accent-color: var(--accent); }
+    button.primary { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 600; }
+    button.danger { border-color: #8a3a3a; color: #ef8b8b; }
+    button:disabled, select:disabled { opacity: .45; cursor: default; }
+    label { display: flex; align-items: center; gap: 5px; color: #bbb; }
+    .tabs { display: flex; gap: 2px; }
+    .tabs button { border-radius: 6px 6px 0 0; border-bottom: none; background: #1b1b1b; color: #999; padding: 5px 14px; }
+    .tabs button.on { background: #333; color: #fff; }
+    #status { margin-left: auto; color: #888; padding-bottom: 6px; }
+    .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 7px 14px; border-bottom: 1px solid #2a2a2a; color: #999; }
+    .spacer { flex: 1; }
+    #filter { width: 180px; padding: 3px 8px; }
+    #selCount { color: #c9d6ea; }
+    #message { padding: 5px 14px; color: #aaa; border-bottom: 1px solid #2a2a2a; }
+    #message:empty { display: none; }
+    #message.ok { color: #7fd17f; } #message.warn { color: #e8b44a; } #message.err { color: #ef6b6b; }
+    .view { flex: 1; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+    .view[hidden] { display: none; }
+
+    /* New group panel */
+    #newPanel { background: #1d1a12; border-bottom: 1px solid #3a3220; }
+    #newPanel[hidden] { display: none; }
+    #newName { width: 200px; }
+    #newWho { color: #aaa; }
+
+    /* The grid */
+    #gridWrap { flex: 1; overflow: auto; position: relative; }
+    #grid { border-collapse: separate; border-spacing: 0; }
+    #grid th, #grid td { padding: 0; }
+    #grid thead th { position: sticky; top: 0; z-index: 2; background: #1a1a1a; border-bottom: 1px solid #333; vertical-align: bottom; }
+    #grid th.corner { left: 0; z-index: 4; text-align: left; padding: 6px 10px; color: #777; font-weight: 500; min-width: 220px; }
+    #grid th.col { width: var(--cell); min-width: var(--cell); max-width: var(--cell); height: 176px; cursor: grab; border-left: 1px solid #222; }
+    #grid th.col.dragover-l { box-shadow: inset 3px 0 0 var(--accent); }
+    #grid th.col.dragover-r { box-shadow: inset -3px 0 0 var(--accent); }
+    .colhead { display: flex; flex-direction: column; align-items: center; height: 176px; padding: 3px 0 4px; gap: 3px; }
+    .colhead .gname { writing-mode: vertical-rl; transform: rotate(180deg); flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; color: #ddd; font-size: 12px; text-align: left; }
+    .colhead .gcount { color: #777; font-size: 10px; }
+    .colhead .chip { width: 18px; height: 14px; font-size: 9px; line-height: 12px; text-align: center; border-radius: 3px; border: 1px solid #3a3a3a; color: #666; cursor: pointer; }
+    .colhead .chip.on { background: #F7C44922; border-color: #F7C44988; color: var(--accent); }
+    .colhead .gbar { width: 18px; height: 4px; border-radius: 2px; }
+    .colhead .gpower { width: 22px; height: 12px; font-size: 7px; line-height: 10px; text-align: center; border-radius: 3px; border: 1px solid #3a3a3a; color: #777; cursor: default; }
+    .colhead .gpower.live { cursor: pointer; }
+    .colhead .gpower.on { background: #5cb85c33; border-color: #5cb85c99; color: #8fd88f; }
+    #grid th.col.off .gname, #grid th.col.off .gcount { opacity: 0.4; }
+    th.col.focus .colhead .gname { color: var(--accent); }
+    #grid td.rowhead { position: sticky; left: 0; z-index: 1; background: #151515; white-space: nowrap; padding: 0 10px 0 6px; height: var(--row); border-top: 1px solid #1f1f1f; max-width: 320px; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+    #grid tr.sel td.rowhead { background: var(--sel); }
+    #grid tr.folder td.rowhead { color: #ccc; font-weight: 600; }
+    .twisty { display: inline-block; width: 14px; color: #888; cursor: pointer; text-align: center; }
+    .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 0; border: 1px solid #0006; }
+    .tag { display: inline-block; margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: 9px; line-height: 13px; color: #888; background: #ffffff0d; text-transform: uppercase; letter-spacing: .03em; font-weight: 400; vertical-align: 1px; }
+    .tag.autosort { color: #9fd49f; background: #5cb85c1c; }
+    .tag.luna { color: #F7C449; background: #F7C44918; }
+    #grid td.cell { width: var(--cell); min-width: var(--cell); height: var(--row); text-align: center; border-top: 1px solid #1f1f1f; border-left: 1px solid #1d1d1d; cursor: pointer; position: relative; }
+    #grid td.cell:hover { background: #ffffff0a; }
+    #grid tr.sel td.cell { background: #24364f55; }
+    #grid td.cell.paint { background: #F7C44933 !important; }
+    #grid td.cell.paint.out { background: #ef6b6b33 !important; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
+    .dot.some { background: transparent !important; border: 2px solid; width: 10px; height: 10px; }
+    .dot.self { border-radius: 2px; }
+    .ring { position: absolute; inset: 5px 7px; border: 1px dashed #888; border-radius: 3px; pointer-events: none; }
+    #empty { color: #888; text-align: center; padding: 60px 20px; line-height: 1.7; }
+
+    /* Menus and dialogs */
+    .menu { position: fixed; z-index: 50; background: #262626; border: 1px solid #444; border-radius: 8px; padding: 5px; min-width: 200px; box-shadow: 0 8px 24px #0009; }
+    .menu[hidden] { display: none; }
+    .menu .mi { display: block; width: 100%; text-align: left; background: none; border: none; border-radius: 5px; padding: 5px 10px; color: #ddd; }
+    .menu .mi:hover:not(:disabled) { background: #3a3a3a; }
+    .menu .mi.danger { color: #ef8b8b; }
+    .menu hr { border: none; border-top: 1px solid #3a3a3a; margin: 4px 0; }
+    .menu .mlabel { color: #888; font-size: 11px; padding: 4px 10px 2px; }
+    .menu .row { display: flex; gap: 4px; padding: 3px 10px 5px; flex-wrap: wrap; }
+    .menu .row button { padding: 2px 8px; font-size: 12px; }
+    .menu .row button.on { background: #F7C44922; border-color: #F7C44988; color: var(--accent); }
+    .menu .pal { width: 18px; height: 18px; border-radius: 4px; padding: 0; border: 2px solid transparent; }
+    .menu .pal.on { border-color: #fff; }
+    #dialog { position: fixed; inset: 0; z-index: 60; background: #0008; display: flex; align-items: center; justify-content: center; }
+    #dialog[hidden] { display: none; }
+    #dialog .box { background: #222; border: 1px solid #444; border-radius: 10px; padding: 16px 18px; min-width: 320px; max-width: 480px; box-shadow: 0 12px 40px #000a; }
+    #dialog .box p { margin: 0 0 12px; line-height: 1.45; color: #ccc; }
+    #dialog .box input[type=text] { width: 100%; margin-bottom: 12px; }
+    #dialog .btns { display: flex; justify-content: flex-end; gap: 8px; }
+
+    /* Settings */
+    .scroll { flex: 1; overflow: auto; }
+    .settings { padding: 4px 18px 24px; }
+    .settings h3 { margin: 18px 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: #888; font-weight: 600; }
+    .settings label { margin: 6px 0; }
+    .settings .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0; }
+    .note { color: #777; margin: 4px 0; font-size: 12px; line-height: 1.45; }
+    #asStatus { color: #ccc; }
+    textarea.box { width: 100%; height: 220px; background: #0e0e0e; color: #bbb; border: 1px solid #333; font: 11px Menlo, monospace; margin-top: 8px; }
+    .checks li { margin: 6px 0; color: #aaa; }
+    .checks li button { margin-left: 8px; padding: 2px 8px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="tabs">
+      <button data-tab="grid" class="on">Grid</button>
+      <button data-tab="settings">Settings</button>
+    </div>
+    <div id="status">connecting…</div>
+  </header>
+
+  <section class="view" id="view-grid">
+    <div class="bar">
+      <button id="newGroup" class="primary" title="Make a group from the selected tracks (here or in LUNA)">+ Group</button>
+      <input id="filter" type="text" placeholder="Filter: name, folder, category" spellcheck="false">
+      <button id="expandAll" title="Open every folder">Expand</button>
+      <button id="collapseAll" title="Close every folder">Collapse</button>
+      <span class="spacer"></span>
+      <span id="selCount"></span>
+    </div>
+    <div class="bar" id="newPanel" hidden>
+      <span>New group</span>
+      <input id="newName" type="text" spellcheck="false">
+      <label title="Timeline edits"><input type="checkbox" data-link="edit"> Edit</label>
+      <label title="Volume, pan, mute, solo"><input type="checkbox" data-link="mix"> Mix</label>
+      <label title="Plugin changes"><input type="checkbox" data-link="plugin"> Plugin</label>
+      <label title="Send changes"><input type="checkbox" data-link="send"> Send</label>
+      <span id="newWho"></span>
+      <span class="spacer"></span>
+      <button id="newCreate" class="primary">Create</button>
+      <button id="newCancel">Cancel</button>
+    </div>
+    <div id="message"></div>
+    <div id="gridWrap">
+      <table id="grid"></table>
+      <div id="empty" hidden></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-settings" hidden>
+    <div class="scroll"><div class="settings">
+      <h3>Selection</h3>
+      <label><input type="checkbox" id="syncSelection"> Keep the selection in step with LUNA</label>
+
+      <h3>New groups</h3>
+      <div class="row" id="defaultLinks">
+        <span class="note">Default links:</span>
+        <label><input type="checkbox" data-link="edit"> Edit</label>
+        <label><input type="checkbox" data-link="mix"> Mix</label>
+        <label><input type="checkbox" data-link="plugin"> Plugin</label>
+        <label><input type="checkbox" data-link="send"> Send</label>
+      </div>
+
+      <h3>Renaming and links</h3>
+      <label><input type="checkbox" id="allowRecreate"> If LUNA won't rename a group or change its links in place, delete it and make it again</label>
+      <p class="note">The group keeps its members, links and place in the list. It takes two undo steps instead of one.</p>
+
+      <h3>Auto Sort</h3>
+      <div id="asStatus">Auto Sort data: …</div>
+      <p class="note">When Auto Sort has sorted this session, its categories and subtypes are used for the grid's tags and for groups by rule. Group Manager only reads them.</p>
+
+      <h3>Troubleshooting</h3>
+      <div class="row">
+        <button id="inspectGroups">Inspect groups</button>
+        <button id="inspectContext">Inspect edit context</button>
+        <button id="inspectTracks">Inspect selected tracks</button>
+        <button id="copyOut">Copy</button>
+      </div>
+      <p class="note">Checks to run once in LUNA (milestone 1). Each one says what to look at afterwards.</p>
+      <ol class="checks">
+        <li>Group commands inside one undo step. Select two tracks, then <button id="check1">Run check 1</button><br><span class="note">Makes a group "GM Check" from them in one transaction. Undo removes it.</span></li>
+        <li>Rename a group and change its links in place. <select id="check2Group"></select> <button id="check2">Run check 2</button><br><span class="note">Renames it and back, flips its Plugin link and back.</span></li>
+        <li>Turning a group on or off, and 4. suspending all groups. <button id="check34">Run checks 3 and 4</button><br><span class="note">Shows the edit contexts' group properties. Turn a group off and on in LUNA, and suspend groups, then run it again and compare.</span></li>
+        <li>How LUNA switches a group on or off. <button id="listCommands">List commands</button><br><span class="note">Lists the commands LUNA offers on the edit contexts, the session and the group picked in check 2. Changes nothing.</span></li>
+        <li>Escapes. <button id="checkEscapes">Run check 5</button><br><span class="note">Renames the group picked in check 2 to a name with a quote and a backslash, reads back what LUNA stored, then puts the name back. Two undo steps. Doesn't touch which groups are on.</span></li>
+        <li>Describe what might switch groups. <button id="describeOnOff">Describe</button><br><span class="note">Reads the force_enable_check command, the selection_groups and groups_suspended properties, and the group picked in check 2. Changes nothing.</span></li>
+        <li>Watch LUNA switch a group. <button id="recordChanges">Record for 10 s</button><br><span class="note">Click it, then switch a group off (and on) in LUNA within 10 seconds. Lists every change LUNA sends. Changes nothing.</span></li>
+      </ol>
+      <textarea class="box" id="out" readonly spellcheck="false"></textarea>
+    </div></div>
+  </section>
+
+  <div class="menu" id="menu" hidden></div>
+  <div id="dialog" hidden><div class="box">
+    <p id="dlgText"></p>
+    <input id="dlgInput" type="text" spellcheck="false">
+    <div class="btns"><button id="dlgCancel">Cancel</button><button id="dlgOk" class="primary">OK</button></div>
+  </div></div>
+
+  <script src="vendor/luna.global.js"></script>
+  <script src="facts.js"></script>
+  <script src="groups.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>

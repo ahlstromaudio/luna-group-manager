@@ -1,0 +1,31 @@
+{
+    "package_name": "Group Manager",
+    "id": "com.ahlstromaudio.group_manager",
+    "title": "Group Manager",
+    "version": "0.1.0",
+    "sdk_version": "3.1.2",
+    "min_luna_version": "3.1.2",
+    "engines": [
+        "luna"
+    ],
+    "html": "index.html",
+    "target": "window",
+    "targets": [
+        "window",
+        "editor"
+    ],
+    "floating": true,
+    "show_with_session": false,
+    "run_hidden": true,
+    "unload_on_close": false,
+    "width": 900,
+    "height": 560,
+    "min_width": 480,
+    "manufacturer": "Ahlstrom Audio",
+    "description": "Build, check and use mix groups quickly: a membership grid with live what-moves checks and overlap warnings, groups from folders, and smart groups that follow your folders, names and Auto Sort's categories.",
+    "categories": [
+        "Workflow",
+        "Mixing & Mastering"
+    ],
+    "screenshot": "screenshot.png"
+}
