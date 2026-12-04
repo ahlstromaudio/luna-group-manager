@@ -5,7 +5,7 @@ A LUNA Add On for building, checking and using mix groups. Separate from Auto So
 UA's LUNA Builder SDK (`@uaudio/luna-builder-sdk` 3.1.2 Update 2). Plan: `GROUP-MANAGER-SPEC.md`
 (section numbers below refer to it).
 
-Current version: **0.1.0** (2026-12-03).
+Current version: **0.1.1** (2026-12-04): the ui-kit look. 0.1.0 (2026-12-03): milestones 1 and 2.
 - **Milestone 1 built.** Checks 1 to 4 run in LUNA on 2026-12-03 (answers below).
 - **Milestone 2 built** and first tried in LUNA. Rename fell back to recreate (as expected);
   the grid then kept the old name until an undo/redo. Fixed with `refreshGroup` (see SDK
