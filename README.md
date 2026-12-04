@@ -30,7 +30,7 @@ The plan is in [GROUP-MANAGER-SPEC.md](GROUP-MANAGER-SPEC.md). Version 0.1 cover
   across the top. Click a cell to add or remove a track. Drag down a column to change
   several at once, as one undo step. Click a folder's cell to add or remove everything
   inside it; Option-click to add the folder bus itself.
-- **Category tags.** Each track shows its category: green from Auto Sort, gold from LUNA's
+- **Category tags.** Each track shows its category: green from Auto Sort, ochre from LUNA's
   instrument detection, grey from the name.
 - **Group headers.** Name, member count, whether the group is on in LUNA, and the Edit /
   Mix / Plugin / Send links. Click a link letter to switch it. Click the header to rename,
@@ -38,9 +38,13 @@ The plan is in [GROUP-MANAGER-SPEC.md](GROUP-MANAGER-SPEC.md). Version 0.1 cover
   asks first). Drag headers to reorder.
 - **New group** from the selection in the grid, or LUNA's when nothing is selected here,
   with a suggested name.
-- **Filter** rows by name, folder or category.
+- **Filter** rows by name, folder or category. Expand or collapse every folder, and Settings,
+  are in the ••• menu.
 - **Live.** Changes made in LUNA show at once, and the selection follows LUNA's both ways.
 - **Every change is one undo step** in LUNA.
+- **LUNA's look.** Styled with UA's [LUNA ui-kit](https://github.com/uaudio-labs/luna-ui-kit)
+  (the luna style's list window pattern): its surfaces, type, top tools, tools footer and menu.
+  Headers, links, menus and the dialog work from the keyboard.
 
 Coming next: what moves when you touch a grouped track and warnings about overlapping groups,
 then groups from folders, smart groups, group trim and switches, copying plugins across a
@@ -87,9 +91,9 @@ npx ua-builder pack       # build luna-group-manager.lunaaddon
 | `groups.js` | Groups with no page code: the grid model, membership, create, rename and links, order, colors, the LUNA checks |
 | `main.js`, `index.html` | The window: grid, settings, menus, dialogs, troubleshooting |
 | `tests/` | Vitest tests and the mock session they run against |
-| `vendor/` | UA's LUNA Builder SDK, bundled (Apache-2.0) |
+| `vendor/` | UA's LUNA Builder SDK, bundled, and the ui-kit's list window tokens in `vendor/ua-ui-kit/` (both Apache-2.0) |
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The bundled SDK in `vendor/` is Universal Audio's, under the
-Apache License 2.0.
+MIT, see [LICENSE](LICENSE). The bundled SDK and ui-kit tokens in `vendor/` are Universal
+Audio's, under the Apache License 2.0.

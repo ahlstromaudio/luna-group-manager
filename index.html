@@ -2,197 +2,302 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Group Manager</title>
+  <!-- The LUNA look: UA's ui-kit, luna style, list window pattern (vendor/ua-ui-kit). Every color and
+       size comes from its tokens. Parts the pattern doesn't cover (the membership grid, the group
+       headers, the dialog, the settings page) reuse its surfaces, type and strokes. -->
+  <link rel="stylesheet" href="vendor/ua-ui-kit/list-window-tokens.css">
   <style>
-    :root { color-scheme: dark; --accent: #F7C449; --sel: #24364f; --cell: 26px; --row: 22px; }
+    :root {
+      color-scheme: dark;
+      --stroke: var(--luna-list-size-stroke) solid var(--luna-list-color-border);
+      --cell: 28px;
+      --row: var(--luna-list-size-row-height);
+      --head: 184px;
+      /* Group Manager's own two: a cell being painted in, and one being painted out. */
+      --paint-in: var(--luna-list-tools-toggle-selected);
+      --paint-out: var(--luna-list-footer-palette-03);
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; background: #151515; color: #ddd; font: 13px -apple-system, Helvetica, sans-serif; display: flex; flex-direction: column; height: 100vh; user-select: none; overflow: hidden; }
-    header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 14px 0; background: #222; border-bottom: 1px solid #333; }
-    button, select, input { font: inherit; background: #2a2a2a; color: #ddd; border: 1px solid #444; border-radius: 6px; padding: 4px 10px; }
-    input[type=text], textarea { user-select: text; }
-    button { cursor: pointer; }
-    input[type=checkbox] { padding: 0; accent-color: var(--accent); }
-    button.primary { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 600; }
-    button.danger { border-color: #8a3a3a; color: #ef8b8b; }
-    button:disabled, select:disabled { opacity: .45; cursor: default; }
-    label { display: flex; align-items: center; gap: 5px; color: #bbb; }
-    .tabs { display: flex; gap: 2px; }
-    .tabs button { border-radius: 6px 6px 0 0; border-bottom: none; background: #1b1b1b; color: #999; padding: 5px 14px; }
-    .tabs button.on { background: #333; color: #fff; }
-    #status { margin-left: auto; color: #888; padding-bottom: 6px; }
-    .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 7px 14px; border-bottom: 1px solid #2a2a2a; color: #999; }
-    .spacer { flex: 1; }
-    #filter { width: 180px; padding: 3px 8px; }
-    #selCount { color: #c9d6ea; }
-    #message { padding: 5px 14px; color: #aaa; border-bottom: 1px solid #2a2a2a; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      padding: var(--luna-list-size-content-inset);
+      overflow: hidden;
+      background: var(--luna-list-color-window-chrome);
+      color: var(--luna-list-color-text-row);
+      font-family: var(--luna-list-font-family);
+      font-weight: var(--luna-list-font-weight);
+      font-size: var(--luna-list-font-size);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    [hidden] { display: none !important; }
+    :where(button) { -webkit-appearance: none; appearance: none; margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+    :where(button):disabled { opacity: 0.4; cursor: default; }
+    input, textarea, select { font: inherit; color: inherit; }
+    input[type=text], input[type=search], textarea { user-select: text; -webkit-user-select: text; }
+    /* Focus: the action stroke, drawn outside. Keyboard focus only where the browser can tell. */
+    :focus { outline: var(--stroke); outline-color: var(--luna-list-footer-action-border); outline-offset: 1px; }
+    :focus:not(:focus-visible) { outline: none; }
+    .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .truncate { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+    /* The list body: everything sits on it, inside the window chrome's 4 px inset. */
+    #app {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--luna-list-color-list-body);
+      border: var(--stroke);
+      border-radius: var(--luna-list-size-radius);
+    }
+
+    /* Top tools: + GROUP (the light primary) and search grow equally; the menu is a square. */
+    .tools {
+      flex: none;
+      display: grid;
+      grid-template-columns: minmax(var(--luna-list-tools-height), 1fr) minmax(var(--luna-list-tools-height), 1fr) var(--luna-list-tools-height);
+      gap: var(--luna-list-tools-gap);
+      padding: calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) var(--luna-list-tools-header-gap);
+    }
+    .tools > * { height: var(--luna-list-tools-height); min-width: 0; }
+    .cluster { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--luna-list-size-stroke); background: var(--luna-list-color-border); border-radius: var(--luna-list-tools-radius); }
+    .pbtn {
+      display: flex; align-items: center; justify-content: center; gap: var(--luna-list-tools-label-gap);
+      min-width: 0; height: 100%; padding: 0 8px; overflow: hidden; white-space: nowrap; text-transform: uppercase;
+      border-radius: calc(var(--luna-list-tools-radius) - var(--luna-list-size-stroke));
+      background: var(--luna-list-tools-primary-fill); color: var(--luna-list-tools-primary-text);
+    }
+    .pbtn:hover:not(:disabled) { background: var(--luna-list-tools-primary-fill-hover); }
+    .pbtn:disabled { opacity: 1; color: var(--luna-list-tools-primary-text-disabled); }
+    .pbtn svg { flex: none; width: var(--luna-list-tools-plus-glyph); height: var(--luna-list-tools-plus-glyph); }
+    .tbtn { display: inline-flex; align-items: center; justify-content: center; padding: 0 10px; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-tools-radius); color: var(--luna-list-tools-text); white-space: nowrap; }
+    .tbtn:hover:not(:disabled), .tbtn[aria-expanded="true"] { color: var(--luna-list-tools-text-hover); }
+    .tools .tbtn { padding: 0; }
+    .tbtn svg { display: block; width: 16px; height: 4px; }
+    .search { position: relative; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-tools-radius); }
+    .search::before { content: ""; position: absolute; left: min(7px, calc((100% - 16px) / 2)); top: 5px; width: 16px; height: 16px; background: var(--luna-list-icon-search) center / contain no-repeat; pointer-events: none; }
+    .search input { width: 100%; height: 100%; padding: 0 8px 0 32px; border: 0; border-radius: inherit; background: transparent; color: var(--luna-list-color-text-row); outline: none; }
+    .search input::-webkit-search-cancel-button { filter: invert(1) opacity(0.6); }
+    .search:focus-within { border-color: var(--luna-list-footer-action-border); }
+
+    /* Messages: a field-colored panel between the tools and the grid. */
+    #message { flex: none; margin: 0 calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) var(--luna-list-tools-header-gap); padding: 4px 8px; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-size-radius); color: var(--luna-list-color-text-detail); line-height: 18px; }
     #message:empty { display: none; }
-    #message.ok { color: #7fd17f; } #message.warn { color: #e8b44a; } #message.err { color: #ef6b6b; }
-    .view { flex: 1; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
-    .view[hidden] { display: none; }
+    #message.ok, #message.err { color: var(--luna-list-color-text-row); }
 
-    /* New group panel */
-    #newPanel { background: #1d1a12; border-bottom: 1px solid #3a3220; }
-    #newPanel[hidden] { display: none; }
-    #newName { width: 200px; }
-    #newWho { color: #aaa; }
+    .view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
-    /* The grid */
-    #gridWrap { flex: 1; overflow: auto; position: relative; }
-    #grid { border-collapse: separate; border-spacing: 0; }
-    #grid th, #grid td { padding: 0; }
-    #grid thead th { position: sticky; top: 0; z-index: 2; background: #1a1a1a; border-bottom: 1px solid #333; vertical-align: bottom; }
-    #grid th.corner { left: 0; z-index: 4; text-align: left; padding: 6px 10px; color: #777; font-weight: 500; min-width: 220px; }
-    #grid th.col { width: var(--cell); min-width: var(--cell); max-width: var(--cell); height: 176px; cursor: grab; border-left: 1px solid #222; }
-    #grid th.col.dragover-l { box-shadow: inset 3px 0 0 var(--accent); }
-    #grid th.col.dragover-r { box-shadow: inset -3px 0 0 var(--accent); }
-    .colhead { display: flex; flex-direction: column; align-items: center; height: 176px; padding: 3px 0 4px; gap: 3px; }
-    .colhead .gname { writing-mode: vertical-rl; transform: rotate(180deg); flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; color: #ddd; font-size: 12px; text-align: left; }
-    .colhead .gcount { color: #777; font-size: 10px; }
-    .colhead .chip { width: 18px; height: 14px; font-size: 9px; line-height: 12px; text-align: center; border-radius: 3px; border: 1px solid #3a3a3a; color: #666; cursor: pointer; }
-    .colhead .chip.on { background: #F7C44922; border-color: #F7C44988; color: var(--accent); }
-    .colhead .gbar { width: 18px; height: 4px; border-radius: 2px; }
-    .colhead .gpower { width: 22px; height: 12px; font-size: 7px; line-height: 10px; text-align: center; border-radius: 3px; border: 1px solid #3a3a3a; color: #777; cursor: default; }
-    .colhead .gpower.live { cursor: pointer; }
-    .colhead .gpower.on { background: #5cb85c33; border-color: #5cb85c99; color: #8fd88f; }
-    #grid th.col.off .gname, #grid th.col.off .gcount { opacity: 0.4; }
-    th.col.focus .colhead .gname { color: var(--accent); }
-    #grid td.rowhead { position: sticky; left: 0; z-index: 1; background: #151515; white-space: nowrap; padding: 0 10px 0 6px; height: var(--row); border-top: 1px solid #1f1f1f; max-width: 320px; overflow: hidden; text-overflow: ellipsis; cursor: default; }
-    #grid tr.sel td.rowhead { background: var(--sel); }
-    #grid tr.folder td.rowhead { color: #ccc; font-weight: 600; }
-    .twisty { display: inline-block; width: 14px; color: #888; cursor: pointer; text-align: center; }
-    .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 0; border: 1px solid #0006; }
-    .tag { display: inline-block; margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: 9px; line-height: 13px; color: #888; background: #ffffff0d; text-transform: uppercase; letter-spacing: .03em; font-weight: 400; vertical-align: 1px; }
-    .tag.autosort { color: #9fd49f; background: #5cb85c1c; }
-    .tag.luna { color: #F7C449; background: #F7C44918; }
-    #grid td.cell { width: var(--cell); min-width: var(--cell); height: var(--row); text-align: center; border-top: 1px solid #1f1f1f; border-left: 1px solid #1d1d1d; cursor: pointer; position: relative; }
-    #grid td.cell:hover { background: #ffffff0a; }
-    #grid tr.sel td.cell { background: #24364f55; }
-    #grid td.cell.paint { background: #F7C44933 !important; }
-    #grid td.cell.paint.out { background: #ef6b6b33 !important; }
-    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
-    .dot.some { background: transparent !important; border: 2px solid; width: 10px; height: 10px; }
-    .dot.self { border-radius: 2px; }
-    .ring { position: absolute; inset: 5px 7px; border: 1px dashed #888; border-radius: 3px; pointer-events: none; }
-    #empty { color: #888; text-align: center; padding: 60px 20px; line-height: 1.7; }
+    /* ---- The grid ---- */
+    #gridWrap { flex: 1; min-height: 0; overflow: auto; position: relative; border-top: var(--stroke); }
+    #grid { border-collapse: separate; border-spacing: 0; min-width: 100%; }
+    #grid .fill { width: 100%; border-left: var(--stroke); }
+    #grid thead th.fill { cursor: default; }
+    #grid th, #grid td { padding: 0; font-weight: inherit; }
+    #grid thead th { position: sticky; top: 0; z-index: 2; height: var(--head); background: var(--luna-list-color-column-header); border-bottom: var(--stroke); vertical-align: bottom; color: var(--luna-list-color-text-header); }
+    #grid th.corner { left: 0; z-index: 4; min-width: 240px; max-width: 320px; text-align: left; border-right: var(--stroke); }
+    .corner .cwrap { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; height: var(--head); padding: 9px 12px 8px; }
+    .corner .session { color: var(--luna-list-color-text-title); }
+    .corner .counts { color: var(--luna-list-color-text-index); }
+    .corner .sel { color: var(--luna-list-color-text-row); }
+    #grid th.col { width: var(--cell); min-width: var(--cell); max-width: var(--cell); border-left: var(--stroke); cursor: grab; }
+    #grid th.corner + th.col { border-left: 0; }
+    #grid th.col:hover { background: var(--luna-list-tools-field); }
+    #grid th.col.focus { background: var(--luna-list-color-selected-row); }
+    #grid th.col.dragover-l { box-shadow: inset 2px 0 0 var(--luna-list-footer-action-border); }
+    #grid th.col.dragover-r { box-shadow: inset -2px 0 0 var(--luna-list-footer-action-border); }
+    .colhead { display: flex; flex-direction: column; align-items: center; height: var(--head); padding: 7px 0 4px; gap: 4px; }
+    .colhead .gchip { flex: none; box-sizing: content-box; width: var(--luna-list-chip-fill); height: var(--luna-list-chip-fill); border: var(--stroke); }
+    /* The name's slot takes what's left of the header and clips: the vertical text is laid out
+       inside it absolutely, capped at the slot's height, so a long name ends in an ellipsis
+       instead of growing over the count (LUNA's WebKit doesn't shrink it in the flex column). */
+    .colhead .gname { position: relative; flex: 1 1 0; min-height: 0; width: 100%; overflow: hidden; color: var(--luna-list-color-text-header); border-radius: 2px; }
+    .colhead .gname span { position: absolute; left: 50%; bottom: 0; max-height: 100%; writing-mode: vertical-rl; transform: translateX(-50%) rotate(180deg); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+    #grid th.col:hover .gname, #grid th.col.focus .gname { color: var(--luna-list-color-text-row); }
+    .colhead .gcount { color: var(--luna-list-color-text-index); }
+    .colhead .gpower { font-size: 9px; letter-spacing: 0.02em; color: var(--luna-list-color-text-index); }
+    .colhead .gpower.on { color: var(--luna-list-color-text-row); }
+    #grid th.col.off .gname, #grid th.col.off .gcount, #grid th.col.off .gchip { opacity: 0.4; }
+    /* Links: a narrow field of four stacked segments, the kit's two-way toggle turned on its side. */
+    .links { display: grid; grid-template-rows: repeat(4, 14px); gap: 1px; padding: 2px; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-tools-radius); }
+    .links button { width: 18px; font-size: 9px; line-height: 14px; border-radius: var(--luna-list-tools-toggle-radius); color: var(--luna-list-tools-text); opacity: 0.55; }
+    .links button:hover { opacity: 1; color: var(--luna-list-tools-text-hover); }
+    .links button[aria-pressed="true"] { background: var(--luna-list-tools-toggle-selected); color: var(--luna-list-tools-text-hover); opacity: 1; }
+    .links button:focus { outline-offset: -1px; }
 
-    /* Menus and dialogs */
-    .menu { position: fixed; z-index: 50; background: #262626; border: 1px solid #444; border-radius: 8px; padding: 5px; min-width: 200px; box-shadow: 0 8px 24px #0009; }
-    .menu[hidden] { display: none; }
-    .menu .mi { display: block; width: 100%; text-align: left; background: none; border: none; border-radius: 5px; padding: 5px 10px; color: #ddd; }
-    .menu .mi:hover:not(:disabled) { background: #3a3a3a; }
-    .menu .mi.danger { color: #ef8b8b; }
-    .menu hr { border: none; border-top: 1px solid #3a3a3a; margin: 4px 0; }
-    .menu .mlabel { color: #888; font-size: 11px; padding: 4px 10px 2px; }
-    .menu .row { display: flex; gap: 4px; padding: 3px 10px 5px; flex-wrap: wrap; }
-    .menu .row button { padding: 2px 8px; font-size: 12px; }
-    .menu .row button.on { background: #F7C44922; border-color: #F7C44988; color: var(--accent); }
-    .menu .pal { width: 18px; height: 18px; border-radius: 4px; padding: 0; border: 2px solid transparent; }
-    .menu .pal.on { border-color: #fff; }
-    #dialog { position: fixed; inset: 0; z-index: 60; background: #0008; display: flex; align-items: center; justify-content: center; }
-    #dialog[hidden] { display: none; }
-    #dialog .box { background: #222; border: 1px solid #444; border-radius: 10px; padding: 16px 18px; min-width: 320px; max-width: 480px; box-shadow: 0 12px 40px #000a; }
-    #dialog .box p { margin: 0 0 12px; line-height: 1.45; color: #ccc; }
-    #dialog .box input[type=text] { width: 100%; margin-bottom: 12px; }
-    #dialog .btns { display: flex; justify-content: flex-end; gap: 8px; }
+    #grid td.rowhead { position: sticky; left: 0; z-index: 1; height: var(--row); max-width: 320px; padding-right: var(--luna-list-size-cell-padding-right); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--luna-list-color-list-body); border-right: var(--stroke); cursor: default; }
+    #grid tr.sel td { background: var(--luna-list-color-selected-row); }
+    #grid tr.folder td.rowhead { color: var(--luna-list-color-text-header); }
+    .rh { display: flex; align-items: center; height: var(--row); min-width: 0; }
+    .rh .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .twisty { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-right: 2px; border-radius: 2px; color: var(--luna-list-color-text-index); }
+    .twisty:hover { color: var(--luna-list-tools-text-hover); }
+    .twisty svg { width: 8px; height: 8px; transition: transform 0.1s; }
+    .twisty[aria-expanded="false"] svg { transform: rotate(-90deg); }
+    .rchip { flex: none; box-sizing: content-box; width: var(--luna-list-chip-fill); height: var(--luna-list-chip-fill); margin-right: 10px; border: var(--stroke); }
+    .tag { flex: none; margin-left: 8px; padding: 0 5px; border-radius: 2px; font-size: 9px; line-height: 15px; letter-spacing: 0.03em; text-transform: uppercase; color: var(--luna-list-color-text-detail); background: var(--luna-list-tools-field); }
+    .tag.autosort { background: var(--luna-list-footer-palette-10); color: var(--luna-list-color-text-row); }
+    .tag.luna { background: var(--luna-list-footer-palette-06); color: var(--luna-list-color-text-row); }
+    #grid td.cell { width: var(--cell); min-width: var(--cell); height: var(--row); text-align: center; border-left: var(--stroke); cursor: pointer; position: relative; }
+    #grid td.rowhead + td.cell { border-left: 0; }
+    #grid td.cell:hover { background: var(--luna-list-color-column-header); }
+    #grid tr.sel td.cell:hover { background: var(--luna-list-tools-field); }
+    #grid td.cell.paint { background: var(--paint-in) !important; }
+    #grid td.cell.paint.out { background: var(--paint-out) !important; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; box-shadow: 0 0 0 1px var(--luna-list-color-border); }
+    .dot.some { background: transparent !important; border: 2px solid; box-shadow: none; }
+    .ring { position: absolute; inset: 5px 6px; border: 1px dashed; border-radius: 3px; pointer-events: none; }
+    #empty { color: var(--luna-list-color-text-detail); text-align: center; padding: 60px 20px; line-height: 20px; }
 
-    /* Settings */
-    .scroll { flex: 1; overflow: auto; }
-    .settings { padding: 4px 18px 24px; }
-    .settings h3 { margin: 18px 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: #888; font-weight: 600; }
-    .settings label { margin: 6px 0; }
-    .settings .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0; }
-    .note { color: #777; margin: 4px 0; font-size: 12px; line-height: 1.45; }
-    #asStatus { color: #ccc; }
-    textarea.box { width: 100%; height: 220px; background: #0e0e0e; color: #bbb; border: 1px solid #333; font: 11px Menlo, monospace; margin-top: 8px; }
-    .checks li { margin: 6px 0; color: #aaa; }
-    .checks li button { margin-left: 8px; padding: 2px 8px; font-size: 12px; }
+    /* ---- Tools footer: New group ---- */
+    .footer { flex: none; padding-bottom: var(--luna-list-footer-section-gap); border-top: var(--stroke); }
+    .fhead { height: var(--luna-list-size-header-height); line-height: calc(var(--luna-list-size-header-height) - 2px); text-align: center; text-transform: uppercase; color: var(--luna-list-footer-heading); background: var(--luna-list-color-column-header); border-bottom: var(--stroke); }
+    .frows { display: flex; flex-direction: column; gap: var(--luna-list-footer-row-gap); padding: var(--luna-list-footer-heading-gap) var(--luna-list-footer-inset) 0; }
+    .frow { display: grid; grid-template-columns: var(--luna-list-footer-label-column) minmax(0, 1fr); column-gap: var(--luna-list-footer-label-gap); align-items: center; min-height: var(--luna-list-footer-field-height); }
+    .frow > :first-child { color: var(--luna-list-footer-label); }
+    .field { height: var(--luna-list-footer-field-height); padding: 0 8px; background: var(--luna-list-footer-field); border: var(--stroke); border-radius: var(--luna-list-size-radius); color: var(--luna-list-color-text-row); outline: none; min-width: 0; }
+    .field:focus { border-color: var(--luna-list-footer-action-border); }
+    select.field { padding-right: 4px; }
+    .detail { color: var(--luna-list-color-text-detail); }
+    /* Link toggles in a row: the kit's toggle with four segments. */
+    .toggle { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(56px, auto); justify-self: start; height: var(--luna-list-tools-height); padding: calc(var(--luna-list-tools-toggle-inset) - var(--luna-list-size-stroke)); background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-tools-radius); }
+    .toggle button { padding: 0 8px; font-size: var(--luna-list-tools-toggle-font-size); text-transform: uppercase; border-radius: var(--luna-list-tools-toggle-radius); color: var(--luna-list-tools-text); white-space: nowrap; }
+    .toggle button:hover { color: var(--luna-list-tools-text-hover); }
+    .toggle button[aria-pressed="true"] { background: var(--luna-list-tools-toggle-selected); color: var(--luna-list-tools-text-hover); }
+    .toggle button:focus { outline-offset: -1px; }
+    .actions { display: flex; flex-wrap: wrap; gap: var(--luna-list-footer-action-gap-row) var(--luna-list-footer-action-gap-column); padding: var(--luna-list-footer-section-gap) var(--luna-list-footer-inset) 0; }
+    .abtn { height: var(--luna-list-footer-action-height); padding: 0 12px; background: var(--luna-list-footer-action); border: var(--luna-list-size-stroke) solid var(--luna-list-footer-action-border); border-radius: var(--luna-list-footer-action-radius); color: var(--luna-list-footer-label); text-transform: uppercase; white-space: nowrap; }
+    .abtn:hover:not(:disabled) { color: var(--luna-list-tools-text-hover); }
+
+    /* ---- The page's menu (kit: column header surface, 26 px items, selected-row highlight) ---- */
+    .menu { position: fixed; z-index: 50; display: flex; flex-direction: column; min-width: 200px; max-width: 320px; padding: 4px; background: var(--luna-list-color-column-header); border: var(--stroke); border-radius: var(--luna-list-size-radius); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5); }
+    .menu .mi { height: var(--row); padding: 0 10px 0 8px; border-radius: 2px; text-align: left; white-space: nowrap; color: var(--luna-list-color-text-row); }
+    .menu .mi:hover:not(:disabled), .menu .mi:focus { background: var(--luna-list-color-selected-row); outline: none; }
+    .menu .mlabel { padding: 8px 8px 4px; color: var(--luna-list-color-text-index); }
+    .menu .mlabel.title { padding-top: 4px; color: var(--luna-list-color-text-title); }
+    .menu .mrow { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 4px; }
+    .menu .toggle { grid-auto-columns: minmax(44px, auto); }
+    .menu .swatches { gap: calc(var(--luna-list-footer-swatch-gap) - 2 * var(--luna-list-size-stroke)); padding-top: 2px; }
+    .menu .pal { box-sizing: content-box; width: 20px; height: 20px; border: var(--luna-list-size-stroke) solid var(--luna-list-footer-swatch-border); }
+    .menu .pal[aria-pressed="true"] { border-color: var(--luna-list-footer-swatch-selected-border); }
+
+    /* ---- Dialog: a footer-style box over a dimmed window ---- */
+    #dialog { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.5); }
+    #dialog .box { width: 360px; max-width: 100%; overflow: hidden; background: var(--luna-list-color-list-body); border: var(--stroke); border-radius: var(--luna-list-size-radius); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6); }
+    #dialog .body { display: flex; flex-direction: column; gap: var(--luna-list-footer-row-gap); padding: var(--luna-list-footer-heading-gap) var(--luna-list-footer-inset) 0; }
+    #dialog p { margin: 0; line-height: 18px; color: var(--luna-list-color-text-detail); user-select: text; -webkit-user-select: text; }
+    #dialog p:empty { display: none; }
+    #dialog .actions { justify-content: flex-end; padding-bottom: var(--luna-list-footer-section-gap); }
+    #dialog .abtn.quiet { background: var(--luna-list-tools-field); border-color: var(--luna-list-color-border); }
+
+    /* ---- Settings ---- */
+    .scroll { flex: 1; min-height: 0; overflow: auto; border-top: var(--stroke); }
+    .settings { padding-bottom: 16px; }
+    .settings .fhead { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: center; }
+    .settings .fhead .abtn { position: absolute; top: 2px; right: 4px; height: 21px; padding: 0 10px; line-height: 19px; }
+    .sect { padding: 0 var(--luna-list-footer-inset); }
+    .sect h3 { margin: 16px 0 6px; font: inherit; color: var(--luna-list-color-text-index); text-transform: uppercase; letter-spacing: 0.04em; }
+    .check { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; line-height: 16px; cursor: pointer; }
+    .check input { flex: none; margin: 1px 0 0; accent-color: var(--luna-list-tools-toggle-selected); }
+    .note { margin: 4px 0; font-weight: 400; font-size: 12px; line-height: 17px; color: var(--luna-list-color-text-detail); }
+    .srow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+    #asStatus { color: var(--luna-list-color-text-row); line-height: 18px; }
+    .disclose { display: flex; align-items: center; gap: 6px; margin: 16px 0 6px; color: var(--luna-list-color-text-index); text-transform: uppercase; letter-spacing: 0.04em; }
+    .disclose:hover { color: var(--luna-list-tools-text-hover); }
+    .disclose svg { width: 8px; height: 8px; transition: transform 0.1s; }
+    .disclose[aria-expanded="false"] svg { transform: rotate(-90deg); }
+    .checks { margin: 8px 0; padding-left: 20px; }
+    .checks li { margin: 10px 0; line-height: 20px; color: var(--luna-list-color-text-row); }
+    .checks li .tbtn, .checks li .field { height: 22px; margin-left: 6px; vertical-align: middle; }
+    .checks .note { display: block; }
+    .srow .tbtn { height: var(--luna-list-tools-height); }
+    textarea.out { display: block; width: 100%; height: 220px; margin-top: 8px; padding: 6px 8px; background: var(--luna-list-color-search-field); color: var(--luna-list-color-text-detail); border: var(--stroke); border-radius: var(--luna-list-size-radius); font: 400 11px Menlo, monospace; resize: vertical; }
   </style>
 </head>
 <body>
-  <header>
-    <div class="tabs">
-      <button data-tab="grid" class="on">Grid</button>
-      <button data-tab="settings">Settings</button>
-    </div>
-    <div id="status">connecting…</div>
-  </header>
-
-  <section class="view" id="view-grid">
-    <div class="bar">
-      <button id="newGroup" class="primary" title="Make a group from the selected tracks (here or in LUNA)">+ Group</button>
-      <input id="filter" type="text" placeholder="Filter: name, folder, category" spellcheck="false">
-      <button id="expandAll" title="Open every folder">Expand</button>
-      <button id="collapseAll" title="Close every folder">Collapse</button>
-      <span class="spacer"></span>
-      <span id="selCount"></span>
-    </div>
-    <div class="bar" id="newPanel" hidden>
-      <span>New group</span>
-      <input id="newName" type="text" spellcheck="false">
-      <label title="Timeline edits"><input type="checkbox" data-link="edit"> Edit</label>
-      <label title="Volume, pan, mute, solo"><input type="checkbox" data-link="mix"> Mix</label>
-      <label title="Plugin changes"><input type="checkbox" data-link="plugin"> Plugin</label>
-      <label title="Send changes"><input type="checkbox" data-link="send"> Send</label>
-      <span id="newWho"></span>
-      <span class="spacer"></span>
-      <button id="newCreate" class="primary">Create</button>
-      <button id="newCancel">Cancel</button>
-    </div>
-    <div id="message"></div>
-    <div id="gridWrap">
-      <table id="grid"></table>
-      <div id="empty" hidden></div>
-    </div>
-  </section>
-
-  <section class="view" id="view-settings" hidden>
-    <div class="scroll"><div class="settings">
-      <h3>Selection</h3>
-      <label><input type="checkbox" id="syncSelection"> Keep the selection in step with LUNA</label>
-
-      <h3>New groups</h3>
-      <div class="row" id="defaultLinks">
-        <span class="note">Default links:</span>
-        <label><input type="checkbox" data-link="edit"> Edit</label>
-        <label><input type="checkbox" data-link="mix"> Mix</label>
-        <label><input type="checkbox" data-link="plugin"> Plugin</label>
-        <label><input type="checkbox" data-link="send"> Send</label>
+  <div id="app">
+    <div class="tools" role="group" aria-label="Group tools">
+      <div class="cluster">
+        <button type="button" class="pbtn" id="newGroup" title="Make a group from the selected tracks (here or in LUNA)"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="currentColor" stroke-width="2" fill="none"/></svg><span>Group</span></button>
       </div>
+      <div class="search"><input id="filter" type="search" aria-label="Filter rows by name, folder or category" title="Filter by name, folder or category" autocomplete="off" spellcheck="false"></div>
+      <button type="button" class="tbtn" id="more" aria-label="More" title="More" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 16 4" aria-hidden="true"><circle cx="2" cy="2" r="2" fill="currentColor"/><circle cx="8" cy="2" r="2" fill="currentColor"/><circle cx="14" cy="2" r="2" fill="currentColor"/></svg></button>
+    </div>
+    <div id="message" role="status" aria-live="polite"></div>
 
-      <h3>Renaming and links</h3>
-      <label><input type="checkbox" id="allowRecreate"> If LUNA won't rename a group or change its links in place, delete it and make it again</label>
-      <p class="note">The group keeps its members, links and place in the list. It takes two undo steps instead of one.</p>
-
-      <h3>Auto Sort</h3>
-      <div id="asStatus">Auto Sort data: …</div>
-      <p class="note">When Auto Sort has sorted this session, its categories and subtypes are used for the grid's tags and for groups by rule. Group Manager only reads them.</p>
-
-      <h3>Troubleshooting</h3>
-      <div class="row">
-        <button id="inspectGroups">Inspect groups</button>
-        <button id="inspectContext">Inspect edit context</button>
-        <button id="inspectTracks">Inspect selected tracks</button>
-        <button id="copyOut">Copy</button>
+    <section class="view" id="view-grid" aria-label="Groups">
+      <div id="gridWrap">
+        <table id="grid"></table>
+        <div id="empty" hidden></div>
       </div>
-      <p class="note">Checks to run once in LUNA (milestone 1). Each one says what to look at afterwards.</p>
-      <ol class="checks">
-        <li>Group commands inside one undo step. Select two tracks, then <button id="check1">Run check 1</button><br><span class="note">Makes a group "GM Check" from them in one transaction. Undo removes it.</span></li>
-        <li>Rename a group and change its links in place. <select id="check2Group"></select> <button id="check2">Run check 2</button><br><span class="note">Renames it and back, flips its Plugin link and back.</span></li>
-        <li>Turning a group on or off, and 4. suspending all groups. <button id="check34">Run checks 3 and 4</button><br><span class="note">Shows the edit contexts' group properties. Turn a group off and on in LUNA, and suspend groups, then run it again and compare.</span></li>
-        <li>How LUNA switches a group on or off. <button id="listCommands">List commands</button><br><span class="note">Lists the commands LUNA offers on the edit contexts, the session and the group picked in check 2. Changes nothing.</span></li>
-        <li>Escapes. <button id="checkEscapes">Run check 5</button><br><span class="note">Renames the group picked in check 2 to a name with a quote and a backslash, reads back what LUNA stored, then puts the name back. Two undo steps. Doesn't touch which groups are on.</span></li>
-        <li>Describe what might switch groups. <button id="describeOnOff">Describe</button><br><span class="note">Reads the force_enable_check command, the selection_groups and groups_suspended properties, and the group picked in check 2. Changes nothing.</span></li>
-        <li>Watch LUNA switch a group. <button id="recordChanges">Record for 10 s</button><br><span class="note">Click it, then switch a group off (and on) in LUNA within 10 seconds. Lists every change LUNA sends. Changes nothing.</span></li>
-      </ol>
-      <textarea class="box" id="out" readonly spellcheck="false"></textarea>
-    </div></div>
-  </section>
+      <div class="footer" id="newPanel" role="group" aria-labelledby="newHeading" hidden>
+        <div class="fhead" id="newHeading">New group</div>
+        <div class="frows">
+          <div class="frow"><label for="newName">Name</label><input class="field" id="newName" type="text" spellcheck="false" autocomplete="off"></div>
+          <div class="frow"><span id="newLinksLabel">Links</span><div class="toggle" id="newLinks" role="group" aria-labelledby="newLinksLabel"></div></div>
+          <div class="frow"><span>Members</span><span class="detail" id="newWho"></span></div>
+        </div>
+        <div class="actions"><button type="button" class="abtn" id="newCreate">Create</button><button type="button" class="abtn" id="newCancel">Cancel</button></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-settings" aria-labelledby="settingsHeading" hidden>
+      <div class="scroll"><div class="settings">
+        <div class="fhead"><span id="settingsHeading">Settings</span><button type="button" class="abtn" id="settingsDone">Done</button></div>
+        <div class="sect">
+          <h3>Selection</h3>
+          <label class="check"><input type="checkbox" id="syncSelection"> Keep the selection in step with LUNA</label>
+
+          <h3 id="defaultLinksLabel">New groups: default links</h3>
+          <div class="toggle" id="defaultLinks" role="group" aria-labelledby="defaultLinksLabel"></div>
+
+          <h3>Renaming and links</h3>
+          <label class="check"><input type="checkbox" id="allowRecreate"> If LUNA won't rename a group or change its links in place, delete it and make it again</label>
+          <p class="note">The group keeps its members, links and place in the list. It takes two undo steps instead of one.</p>
+
+          <h3>Auto Sort</h3>
+          <div id="asStatus">Auto Sort data: …</div>
+          <p class="note">When Auto Sort has sorted this session, its categories and subtypes are used for the grid's tags and for groups by rule. Group Manager only reads them.</p>
+
+          <button type="button" class="disclose" id="troubleToggle" aria-expanded="false" aria-controls="trouble"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M0 1.5h8L4 7z" fill="currentColor"/></svg>Troubleshooting</button>
+          <div id="trouble" hidden>
+            <p class="note">Tools for checking how LUNA behaves. Each one says what to look at afterwards; the answers go in the developer notes.</p>
+            <div class="srow">
+              <button type="button" class="tbtn" id="inspectGroups">Inspect groups</button>
+              <button type="button" class="tbtn" id="inspectContext">Inspect edit context</button>
+              <button type="button" class="tbtn" id="inspectTracks">Inspect selected tracks</button>
+              <button type="button" class="tbtn" id="copyOut">Copy</button>
+            </div>
+            <ol class="checks">
+              <li>Group commands inside one undo step. Select two tracks, then <button type="button" class="tbtn" id="check1">Run check 1</button><span class="note">Makes a group "GM Check" from them in one transaction. Undo removes it.</span></li>
+              <li>Rename a group and change its links in place. <select class="field" id="check2Group" aria-label="Group for checks 2, 5 and Describe"></select> <button type="button" class="tbtn" id="check2">Run check 2</button><span class="note">Renames it and back, flips its Plugin link and back.</span></li>
+              <li>Turning a group on or off, and 4. suspending all groups. <button type="button" class="tbtn" id="check34">Run checks 3 and 4</button><span class="note">Shows the edit contexts' group properties. Turn a group off and on in LUNA, and suspend groups, then run it again and compare.</span></li>
+              <li>How LUNA switches a group on or off. <button type="button" class="tbtn" id="listCommands">List commands</button><span class="note">Lists the commands LUNA offers on the edit contexts, the session and the group picked in check 2. Changes nothing.</span></li>
+              <li>Escapes. <button type="button" class="tbtn" id="checkEscapes">Run check 5</button><span class="note">Renames the group picked in check 2 to a name with a quote and a backslash, reads back what LUNA stored, then puts the name back. Two undo steps. Doesn't touch which groups are on.</span></li>
+              <li>Describe what might switch groups. <button type="button" class="tbtn" id="describeOnOff">Describe</button><span class="note">Reads the force_enable_check command, the selection_groups and groups_suspended properties, and the group picked in check 2. Changes nothing.</span></li>
+              <li>Watch LUNA switch a group. <button type="button" class="tbtn" id="recordChanges">Record for 10 s</button><span class="note">Click it, then switch a group off (and on) in LUNA within 10 seconds. Lists every change LUNA sends. Changes nothing.</span></li>
+            </ol>
+            <textarea class="out" id="out" readonly spellcheck="false" aria-label="Troubleshooting output"></textarea>
+          </div>
+        </div>
+      </div></div>
+    </section>
+  </div>
 
   <div class="menu" id="menu" hidden></div>
-  <div id="dialog" hidden><div class="box">
-    <p id="dlgText"></p>
-    <input id="dlgInput" type="text" spellcheck="false">
-    <div class="btns"><button id="dlgCancel">Cancel</button><button id="dlgOk" class="primary">OK</button></div>
+  <div id="dialog" hidden><div class="box" role="dialog" aria-modal="true" aria-labelledby="dlgTitle" aria-describedby="dlgText">
+    <div class="fhead" id="dlgTitle"></div>
+    <div class="body">
+      <p id="dlgText"></p>
+      <input class="field" id="dlgInput" type="text" spellcheck="false" autocomplete="off" aria-labelledby="dlgTitle">
+    </div>
+    <div class="actions"><button type="button" class="abtn quiet" id="dlgCancel">Cancel</button><button type="button" class="abtn" id="dlgOk">OK</button></div>
   </div></div>
 
   <script src="vendor/luna.global.js"></script>

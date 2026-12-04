@@ -51,12 +51,23 @@ A wait that returns true once started reads the result before the script finishe
 | `facts.js` | `GMFacts`, no DOM: category ids (Auto Sort's), `INSTRUMENT_MAP`, name and subtype rules, `folderPath`, the Auto Sort reader (`readAutoSort`, `watchAutoSort`), `channelFacts`/`allFacts`, `createQuietTimer` (for spec 3.2, not wired yet) |
 | `groups.js` | `GMGroups`, no DOM: grid rows and columns, cell states, membership plans, create, rename/links (raw set, else recreate), reorder, group colors, raw dumps, checks 1 and 2 |
 | `main.js` | The window: Grid and Settings tabs, painting, header menu, dialogs, selection sync, troubleshooting |
-| `index.html` | Layout and styles (Auto Sort's dark look, accent `#F7C449`) |
+| `index.html` | Layout and styles: the LUNA look from UA's ui-kit (luna style, list window pattern), every value from `vendor/ua-ui-kit/list-window-tokens.css` |
 | `tests/helpers.js` | Sets the `Luna` global, loads the logic files, connects the mix fixture |
 | `tests/fixtures/mix.js` | Mix-template session: nested folders, 5 groups (an overlap on Mix, an empty one), LUNA labels on 3 tracks, Auto Sort data. `autoSort` option: `'schema1'` (default), `'categories'`, `'schema2'`, `null` |
 | `tests/facts.test.js`, `tests/groups.test.js` | 77 tests |
 
-Classic `<script>` globals and a vendored `vendor/luna.global.js`, like Auto Sort. Strips,
+Classic `<script>` globals and a vendored `vendor/luna.global.js`, like Auto Sort.
+
+**Look** (2026-12-04): UA's ui-kit (`../luna-ui-kit`, commit 214be42), luna style, list window
+pattern, its `tokens.css` copied to `vendor/ua-ui-kit/`. Pure LUNA look, no gold accent. Top
+tools = + GROUP (light primary), search, ••• (Expand/Collapse all, Settings). The grid's header
+band is the column header; rows 26 px with color chips; New group is the tools footer; menus
+are the kit's menu. Not covered by a pattern (kit surfaces reused): the membership grid and
+group headers, the dialog, the Settings page. `inert`, `<details>` and `<dialog>` are
+unverified in LUNA's web views, so the dialog traps focus by hand and Troubleshooting is a
+button disclosure. Space on a focused button is claimed and clicks on release (the kit's
+rule), so it doesn't also start LUNA's transport. To restyle, use the kit's `apply-style`
+skill (plugin `ua-ui-kit@luna-ui-kit`) or read its `styles/luna/STYLE.md`. Strips,
 Smart and Sets tabs come with their milestones (`smart.js`, `strips.js`, `sets.js`).
 
 ## How it works
@@ -189,6 +200,11 @@ Settings > Troubleshooting has the tools. Record each answer here.
 Also to try in LUNA for milestone 2: painting with a real pointer, header drag and drop in
 LUNA's web view (the menu has Move left / Move right as a fallback), selection sync both ways
 with folders selected.
+
+For the ui-kit look (2026-12-04, only checked in Chrome on the mock): sticky header and row
+names while scrolling, grid layout of the top tools, keyboard focus rings, Space on a focused
+button not starting playback, Escape closing our menu/panel/dialog and otherwise reaching LUNA,
+the dialog keeping focus.
 
 ## Conventions (from Auto Sort)
 

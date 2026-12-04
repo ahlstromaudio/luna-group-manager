@@ -83,18 +83,10 @@ function bindSettingsControls() {
     settings.syncSelection = $('syncSelection').checked;
     saveSettings();
   };
-  for (const cb of document.querySelectorAll('#defaultLinks input[data-link]')) {
-    cb.checked = settings.defaultLinks.includes(cb.dataset.link);
-    cb.onchange = () => {
-      const on = [...document.querySelectorAll('#defaultLinks input[data-link]')].filter((c) => c.checked).map((c) => c.dataset.link);
-      if (!on.length) {
-        cb.checked = true;
-        return;
-      }
-      settings.defaultLinks = on;
-      saveSettings();
-    };
-  }
+  fillLinkToggle($('defaultLinks'), settings.defaultLinks, (on) => {
+    settings.defaultLinks = on;
+    saveSettings();
+  });
   $('allowRecreate').checked = settings.allowRecreate;
   $('allowRecreate').onchange = () => {
     settings.allowRecreate = $('allowRecreate').checked;
@@ -102,12 +94,43 @@ function bindSettingsControls() {
   };
 }
 
-// ---- Tabs ----------------------------------------------------------------------------------------
+/** Edit / Mix / Plugin / Send as the kit's toggle: one button per link, aria-pressed, never all off. */
+function fillLinkToggle(box, on, onChange) {
+  box.replaceChildren();
+  for (const a of G.ATTRS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.link = a;
+    b.textContent = G.ATTR_LABEL[a];
+    b.setAttribute('aria-pressed', String(on.includes(a)));
+    b.onclick = () => {
+      const pressed = b.getAttribute('aria-pressed') !== 'true';
+      const next = linksIn(box).filter((x) => x !== a).concat(pressed ? [a] : []);
+      if (!next.length) return say('A group needs at least one link.', 'warn');
+      b.setAttribute('aria-pressed', String(pressed));
+      onChange?.(linksIn(box));
+    };
+    box.appendChild(b);
+  }
+}
+const linksIn = (box) => [...box.querySelectorAll('button[data-link]')].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.link);
 
-function showTab(name) {
-  for (const b of document.querySelectorAll('.tabs button')) b.classList.toggle('on', b.dataset.tab === name);
+// ---- Views: the grid, or Settings in its place (from the ••• menu) ---------------------------------------
+
+function showView(name) {
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== `view-${name}`;
-  if (name === 'settings') renderSettings();
+  if (name === 'settings') {
+    renderSettings();
+    $('settingsDone').focus();
+  } else $('more').focus();
+}
+const viewing = (name) => !$(`view-${name}`).hidden;
+
+// What the corner shows when there's no session: connecting, waiting, no session.
+let statusText = 'connecting…';
+function setStatus(text) {
+  statusText = text;
+  render();
 }
 
 // ---- Per-session view state -------------------------------------------------------------------------
@@ -126,29 +149,59 @@ let focusGroup = null; // the column whose header menu is open
 
 // ---- Dialogs (LUNA's web view has no window.prompt/confirm) ------------------------------------------
 
-function ask(text, { input = null, ok = 'OK', danger = false } = {}) {
+// A real modal: titled, focus starts in it and stays in it (Tab wraps), the window behind is hidden
+// from assistive tech, Escape cancels, and focus goes back where it was. (inert and <dialog> are
+// unverified in LUNA's web views, so this does it by hand.)
+let dialogOpen = false;
+function ask(title, { text = '', input = null, ok = 'OK' } = {}) {
   return new Promise((resolve) => {
-    $('dlgText').textContent = text;
+    const back = document.activeElement;
+    const backKey = back?.dataset?.focus;
+    const box = $('dialog');
     const field = $('dlgInput');
+    let composing = false;
+    $('dlgTitle').textContent = title;
+    $('dlgText').textContent = text;
     field.hidden = input === null;
     field.value = input ?? '';
     $('dlgOk').textContent = ok;
-    $('dlgOk').className = danger ? 'danger' : 'primary';
-    $('dialog').hidden = false;
+    $('app').setAttribute('aria-hidden', 'true');
+    box.hidden = false;
+    dialogOpen = true;
     if (input !== null) {
       field.focus();
       field.select();
     } else $('dlgOk').focus();
     const done = (v) => {
-      $('dialog').hidden = true;
-      $('dlgOk').onclick = $('dlgCancel').onclick = field.onkeydown = null;
+      box.hidden = true;
+      dialogOpen = false;
+      $('app').removeAttribute('aria-hidden');
+      $('dlgOk').onclick = $('dlgCancel').onclick = box.onkeydown = field.oncompositionstart = field.oncompositionend = null;
+      refocusEl(back, backKey);
       resolve(v);
     };
+    const cancel = () => done(input === null ? false : null);
     $('dlgOk').onclick = () => done(input === null ? true : field.value);
-    $('dlgCancel').onclick = () => done(input === null ? false : null);
-    field.onkeydown = (e) => {
-      if (e.key === 'Enter') done(field.value);
-      if (e.key === 'Escape') done(null);
+    $('dlgCancel').onclick = cancel;
+    field.oncompositionstart = () => (composing = true);
+    field.oncompositionend = () => (composing = false);
+    box.onkeydown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        cancel();
+      } else if (e.key === 'Enter' && e.target === field && !composing && !e.isComposing) {
+        e.preventDefault();
+        done(field.value);
+      } else if (e.key === 'Tab') {
+        const stops = [field, $('dlgCancel'), $('dlgOk')].filter((el) => !el.hidden);
+        const i = stops.indexOf(document.activeElement);
+        e.preventDefault();
+        stops[(i + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
+      }
+    };
+    box.onpointerdown = (e) => {
+      if (e.target === box) e.preventDefault(); // a click on the backdrop keeps focus in the dialog
     };
   });
 }
@@ -172,9 +225,9 @@ function renderGrid() {
   const table = $('grid');
   const empty = $('empty');
   if (!session) {
-    table.innerHTML = '';
+    table.replaceChildren();
     empty.hidden = false;
-    empty.textContent = 'Open a session in LUNA.';
+    empty.textContent = luna ? 'Open a session in LUNA.' : `Group Manager is ${statusText}`;
     return;
   }
   const tree = Luna.folderTree(session);
@@ -183,14 +236,29 @@ function renderGrid() {
   const cols = G.columns(session).map((c) => ({ ...c, memberSet: new Set(c.members) }));
   cache = { tree, rows, cols };
   displayOrder = rows.map((r) => r.id);
+  // The grid is rebuilt on every change LUNA sends: put keyboard focus back on the same control.
+  const focusKey = document.activeElement?.closest?.('#grid') ? document.activeElement.dataset.focus : null;
 
   const thead = document.createElement('thead');
   const hr = document.createElement('tr');
   const corner = document.createElement('th');
   corner.className = 'corner';
-  corner.textContent = cols.length ? `${plural(rows.length, 'row')} · ${plural(cols.length, 'group')}` : 'No groups yet. Select tracks and click + Group.';
+  const cw = document.createElement('div');
+  cw.className = 'cwrap';
+  const line = (cls, text) => {
+    const d = document.createElement('div');
+    d.className = `${cls} truncate`;
+    d.textContent = text;
+    cw.appendChild(d);
+    return d;
+  };
+  line('session', statusText);
+  line('counts', cols.length ? `${plural(rows.length, 'row')} · ${plural(cols.length, 'group')}` : 'No groups yet. Select tracks, then + Group.');
+  line('sel', '').id = 'selCount';
+  corner.appendChild(cw);
   hr.appendChild(corner);
   cols.forEach((c, i) => hr.appendChild(headerCell(c, i)));
+  hr.appendChild(filler('th'));
   thead.appendChild(hr);
 
   const tbody = document.createElement('tbody');
@@ -201,12 +269,22 @@ function renderGrid() {
     if (selected.has(r.id)) tr.classList.add('sel');
     tr.appendChild(rowHead(r));
     cols.forEach((c, i) => tr.appendChild(cell(c, i, r, tree)));
+    tr.appendChild(filler('td'));
     tbody.appendChild(tr);
   }
   table.replaceChildren(thead, tbody);
   empty.hidden = rows.length > 0;
   if (!rows.length) empty.textContent = $('filter').value ? 'Nothing matches the filter.' : 'This session has no tracks yet.';
   renderSelCount();
+  if (focusKey) table.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`)?.focus();
+}
+
+// Takes the width the columns don't, so the header band and row lines run to the right edge.
+function filler(tag) {
+  const el = document.createElement(tag);
+  el.className = 'fill';
+  el.setAttribute('aria-hidden', 'true');
+  return el;
 }
 
 function groupColor(c, i) {
@@ -222,16 +300,29 @@ function headerCell(c, i) {
   th.title = `${c.name}\n${plural(c.members.length, 'member')}\nLinks: ${c.attributes.map((a) => G.ATTR_LABEL[a]).join(', ') || 'none'}\nClick for options, drag to reorder.`;
   const head = document.createElement('div');
   head.className = 'colhead';
-  const bar = document.createElement('div');
-  bar.className = 'gbar';
-  bar.style.background = groupColor(c, i);
-  const name = document.createElement('div');
+  const chip = document.createElement('div');
+  chip.className = 'gchip';
+  chip.style.background = groupColor(c, i);
+  // The name is the header's button: Enter or Space opens the group's menu.
+  const name = document.createElement('button');
+  name.type = 'button';
   name.className = 'gname';
-  name.textContent = c.name;
+  name.dataset.focus = `g:${c.id}`;
+  name.setAttribute('aria-label', `${c.name}, ${plural(c.members.length, 'member')}: options`);
+  name.setAttribute('aria-expanded', String(focusGroup === c.id));
+  name.setAttribute('aria-controls', 'menu');
+  const label = document.createElement('span');
+  label.textContent = c.name;
+  name.appendChild(label);
+  name.onclick = (e) => {
+    e.stopPropagation();
+    const r = name.getBoundingClientRect();
+    openGroupMenu(c.id, r.right + 2, r.top, name);
+  };
   const count = document.createElement('div');
   count.className = 'gcount';
   count.textContent = String(c.members.length);
-  head.append(bar, name, count);
+  head.append(chip, name, count);
   // On or off in LUNA, shown read-only (switch it in LUNA). Hidden when LUNA's list can't be read.
   const on = session ? G.groupsOn(session) : null;
   if (on) {
@@ -252,22 +343,30 @@ function headerCell(c, i) {
     }
     head.appendChild(badge);
   }
+  const links = document.createElement('div');
+  links.className = 'links';
+  links.setAttribute('role', 'group');
+  links.setAttribute('aria-label', `${c.name} links`);
   for (const a of G.ATTRS) {
-    const chip = document.createElement('div');
-    chip.className = 'chip' + (c.attributes.includes(a) ? ' on' : '');
-    chip.textContent = G.LETTER[a];
-    chip.title = `${G.ATTR_LABEL[a]} link: ${c.attributes.includes(a) ? 'on' : 'off'}. Click to switch.`;
-    chip.onclick = (e) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.focus = `l:${c.id}:${a}`;
+    b.textContent = G.LETTER[a];
+    b.setAttribute('aria-label', `${G.ATTR_LABEL[a]} link`);
+    b.setAttribute('aria-pressed', String(c.attributes.includes(a)));
+    b.title = `${G.ATTR_LABEL[a]} link: ${c.attributes.includes(a) ? 'on' : 'off'}. Click to switch.`;
+    b.onclick = (e) => {
       e.stopPropagation();
       changeLinks(c.id, G.toggledLinks(c.attributes, a));
     };
-    head.appendChild(chip);
+    links.appendChild(b);
   }
+  head.appendChild(links);
   th.appendChild(head);
-  th.onclick = (e) => openGroupMenu(c.id, e.clientX, e.clientY);
+  th.onclick = (e) => openGroupMenu(c.id, e.clientX, e.clientY, name);
   th.oncontextmenu = (e) => {
     e.preventDefault();
-    openGroupMenu(c.id, e.clientX, e.clientY);
+    openGroupMenu(c.id, e.clientX, e.clientY, name);
   };
   // Drag to reorder.
   th.ondragstart = (e) => {
@@ -313,11 +412,18 @@ function clearDragMarks() {
 function rowHead(r) {
   const td = document.createElement('td');
   td.className = 'rowhead';
-  td.style.paddingLeft = `${6 + r.depth * 14}px`;
-  const tw = document.createElement('span');
+  td.style.paddingLeft = `${4 + r.depth * 16}px`;
+  const rh = document.createElement('div');
+  rh.className = 'rh';
+  const tw = document.createElement(r.isFolder && r.hasChildren ? 'button' : 'span');
   tw.className = 'twisty';
   if (r.isFolder && r.hasChildren) {
-    tw.textContent = collapsed().has(r.id) && !$('filter').value ? '▸' : '▾';
+    const open = !(collapsed().has(r.id) && !$('filter').value);
+    tw.type = 'button';
+    tw.dataset.focus = `t:${r.id}`;
+    tw.setAttribute('aria-expanded', String(open));
+    tw.setAttribute('aria-label', `${r.name} folder`);
+    tw.innerHTML = '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M0 1.5h8L4 7z" fill="currentColor"/></svg>';
     tw.onclick = (e) => {
       e.stopPropagation();
       const set = collapsed();
@@ -326,17 +432,21 @@ function rowHead(r) {
     };
   }
   const sw = document.createElement('span');
-  sw.className = 'swatch';
-  sw.style.background = r.color != null ? F.hex(r.color) : '#555';
-  td.append(tw, sw, document.createTextNode(r.name));
+  sw.className = 'rchip';
+  sw.style.background = r.color != null ? F.hex(r.color) : 'var(--luna-list-tools-field)';
+  const name = document.createElement('span');
+  name.className = 'name';
+  name.textContent = r.name;
+  rh.append(tw, sw, name);
   const f = r.facts;
   if (f?.category && !r.isFolder) {
     const tag = document.createElement('span');
     tag.className = `tag ${f.factsSource ?? ''}`;
     tag.textContent = F.CATEGORY_LABELS[f.category] ?? f.category;
     tag.title = { autosort: "Auto Sort's category", luna: `LUNA heard: ${f.lunaLabel}`, name: 'From the name' }[f.factsSource] ?? '';
-    td.appendChild(tag);
+    rh.appendChild(tag);
   }
+  td.appendChild(rh);
   td.title = [r.name, f?.folderPath ? `in ${f.folderPath}` : '', f?.subtype ? `subtype ${f.subtype}` : ''].filter(Boolean).join(' · ');
   td.onclick = (e) => clickRow(r.id, e);
   return td;
@@ -379,7 +489,8 @@ function dot(color, kind = '') {
 
 function renderSelCount() {
   const n = selected.size;
-  $('selCount').textContent = n ? `${plural(n, 'row')} selected` : '';
+  const el = $('selCount');
+  if (el) el.textContent = n ? `${plural(n, 'row')} selected` : '';
 }
 
 // ---- Painting: click a cell, or drag down a column --------------------------------------------------
@@ -504,20 +615,25 @@ function openNewPanel() {
   const { ids, from } = selectionForGroup();
   newIds = ids;
   $('newName').value = G.suggestName(session, ids, cache.tree ?? undefined);
-  for (const cb of document.querySelectorAll('#newPanel input[data-link]')) cb.checked = settings.defaultLinks.includes(cb.dataset.link);
-  $('newWho').textContent = ids.length ? `${plural(ids.length, 'track')} from the ${from} selection` : 'empty: no tracks selected';
+  fillLinkToggle($('newLinks'), settings.defaultLinks);
+  $('newWho').textContent = ids.length ? `${plural(ids.length, 'track')} from the ${from} selection` : 'Empty: no tracks selected';
   $('newPanel').hidden = false;
   $('newName').focus();
   $('newName').select();
 }
 
+function closeNewPanel() {
+  $('newPanel').hidden = true;
+  $('newGroup').focus();
+}
+
 async function createFromPanel() {
-  const attributes = [...document.querySelectorAll('#newPanel input[data-link]')].filter((c) => c.checked).map((c) => c.dataset.link);
+  const attributes = linksIn($('newLinks'));
   const name = $('newName').value.trim() || 'Group';
   $('newCreate').disabled = true;
   try {
     const g = await G.createGroup(session, { name, attributes, members: newIds });
-    $('newPanel').hidden = true;
+    closeNewPanel();
     say(`Made ${g.name.value} with ${plural(newIds.length, 'member')}.`, 'ok');
   } catch (e) {
     say(`Couldn't make the group: ${e.message}`, 'err');
@@ -528,105 +644,219 @@ async function createFromPanel() {
 
 // ---- Group menu: rename, links, color, delete ------------------------------------------------------
 
-function closeMenu() {
+// ---- The page's menu: one popup for a group's options and for ••• -----------------------------------
+// Positioned at its trigger and kept inside the window. Up/Down, Home/End move between its
+// buttons; Escape closes it and focus goes back to the trigger; Tab or a click outside closes it.
+
+let menuTrigger = null;
+
+function closeMenu({ refocus = false } = {}) {
+  if ($('menu').hidden) return;
   $('menu').hidden = true;
+  menuTrigger?.setAttribute('aria-expanded', 'false');
+  const focusKey = menuTrigger?.dataset.focus;
+  const trigger = menuTrigger;
+  menuTrigger = null;
   if (focusGroup) {
     focusGroup = null;
     render();
   }
+  if (refocus) refocusEl(trigger, focusKey);
 }
 
-function openGroupMenu(gid, x, y) {
-  const group = session?.groups.byId(gid);
-  if (!group) return;
-  focusGroup = gid;
-  render();
+/** Focus an element again, or the grid control that replaced it (the grid is rebuilt often). */
+function refocusEl(el, key = el?.dataset?.focus) {
+  if (el?.isConnected) return el.focus();
+  if (key) $('grid').querySelector(`[data-focus="${CSS.escape(key)}"]`)?.focus();
+}
+
+/** Fill and show the menu. build(m, item, label) adds the contents. */
+function openMenu({ x, y, trigger, label: aria, build }) {
+  closeMenu();
   const m = $('menu');
-  m.innerHTML = '';
-  const item = (text, fn, cls = '') => {
+  m.replaceChildren();
+  m.setAttribute('aria-label', aria);
+  const item = (text, fn) => {
     const b = document.createElement('button');
-    b.className = `mi ${cls}`;
+    b.type = 'button';
+    b.className = 'mi';
     b.textContent = text;
     b.onclick = () => {
-      closeMenu();
+      closeMenu({ refocus: true });
       fn();
     };
     m.appendChild(b);
     return b;
   };
-  const label = (text) => {
+  const label = (text, cls = '') => {
     const d = document.createElement('div');
-    d.className = 'mlabel';
+    d.className = `mlabel truncate ${cls}`;
     d.textContent = text;
     m.appendChild(d);
+    return d;
   };
-  const name = group.name.value ?? '';
-  const members = group.members.value ?? [];
-  label(`${name} · ${plural(members.length, 'member')}`);
-  item('Rename…', () => renameFlow(gid));
-
-  label('Links');
-  const links = document.createElement('div');
-  links.className = 'row';
-  for (const a of G.ATTRS) {
-    const b = document.createElement('button');
-    const on = (group.attributes.value ?? []).includes(a);
-    b.textContent = G.ATTR_LABEL[a];
-    b.className = on ? 'on' : '';
-    b.onclick = () => {
-      closeMenu();
-      changeLinks(gid, G.toggledLinks(group.attributes.value ?? [], a));
-    };
-    links.appendChild(b);
-  }
-  m.appendChild(links);
-
-  label('Color');
-  const pal = document.createElement('div');
-  pal.className = 'row';
-  const index = session.groups.sorted.findIndex((g) => g.id === gid);
-  const current = G.colorOf(colors, { id: gid }, index);
-  for (const c of G.PALETTE) {
-    const b = document.createElement('button');
-    b.className = 'pal' + (c >>> 0 === current >>> 0 && colors[gid] !== undefined ? ' on' : '');
-    b.style.background = F.hex(c);
-    b.title = F.hex(c);
-    b.onclick = () => {
-      closeMenu();
-      setGroupColor(gid, c);
-    };
-    pal.appendChild(b);
-  }
-  m.appendChild(pal);
-  if (colors[gid] !== undefined) item('Automatic color', () => setGroupColor(gid, null));
-
-  m.appendChild(document.createElement('hr'));
-  const sel = selectionForGroup().ids;
-  item(`Add selected (${sel.length})`, () => memberFlow(gid, sel, true)).disabled = !sel.length;
-  item(`Remove selected (${sel.length})`, () => memberFlow(gid, sel, false)).disabled = !sel.length;
-  item('Select members', () => selectMembers(gid)).disabled = !members.length;
-  const order = session.groups.sorted.map((g) => g.id);
-  const at = order.indexOf(gid);
-  item('Move left', () => G.moveGroup(session, gid, at >= 2 ? order[at - 2] : null).catch((e) => say(e.message, 'err'))).disabled = at <= 0;
-  item('Move right', () => G.moveGroup(session, gid, order[at + 1]).catch((e) => say(e.message, 'err'))).disabled = at >= order.length - 1;
-  m.appendChild(document.createElement('hr'));
-  item('Delete group…', () => deleteFlow(gid), 'danger');
-
+  build(m, item, label);
+  menuTrigger = trigger ?? null;
+  menuTrigger?.setAttribute('aria-expanded', 'true');
   m.hidden = false;
   const r = m.getBoundingClientRect();
-  m.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 8))}px`;
-  m.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 8))}px`;
+  m.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 6))}px`;
+  m.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 6))}px`;
+  m.querySelector('button:not(:disabled)')?.focus();
+}
+
+$('menu').addEventListener('keydown', (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+  const items = [...$('menu').querySelectorAll('button:not(:disabled)')];
+  const i = items.indexOf(document.activeElement);
+  const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key];
+  if (to !== undefined && items.length) {
+    e.preventDefault();
+    items[(to + items.length) % items.length].focus();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    closeMenu({ refocus: true });
+  } else if (e.key === 'Tab') closeMenu({ refocus: true });
+});
+
+function openGroupMenu(gid, x, y, trigger) {
+  const group = session?.groups.byId(gid);
+  if (!group) return;
+  if (!$('menu').hidden && focusGroup === gid) return closeMenu({ refocus: true });
+  const name = group.name.value ?? '';
+  const members = group.members.value ?? [];
+  openMenu({
+    x,
+    y,
+    trigger,
+    label: `${name} options`,
+    build: (m, item, label) => {
+      label(`${name} · ${plural(members.length, 'member')}`, 'title');
+      item('Rename…', () => renameFlow(gid));
+
+      label('Links').id = 'menuLinks';
+      const lrow = document.createElement('div');
+      lrow.className = 'mrow';
+      const links = document.createElement('div');
+      links.className = 'toggle';
+      links.setAttribute('role', 'group');
+      links.setAttribute('aria-labelledby', 'menuLinks');
+      for (const a of G.ATTRS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = G.ATTR_LABEL[a];
+        b.setAttribute('aria-pressed', String((group.attributes.value ?? []).includes(a)));
+        b.onclick = () => {
+          closeMenu({ refocus: true });
+          changeLinks(gid, G.toggledLinks(group.attributes.value ?? [], a));
+        };
+        links.appendChild(b);
+      }
+      lrow.appendChild(links);
+      m.appendChild(lrow);
+
+      label('Color').id = 'menuColor';
+      const pal = document.createElement('div');
+      pal.className = 'mrow swatches';
+      pal.setAttribute('role', 'group');
+      pal.setAttribute('aria-labelledby', 'menuColor');
+      const index = session.groups.sorted.findIndex((g) => g.id === gid);
+      const current = G.colorOf(colors, { id: gid }, index);
+      for (const c of G.PALETTE) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pal';
+        b.style.background = F.hex(c);
+        b.title = F.hex(c);
+        b.setAttribute('aria-label', `Color ${F.hex(c)}`);
+        b.setAttribute('aria-pressed', String(c >>> 0 === current >>> 0 && colors[gid] !== undefined));
+        b.onclick = () => {
+          closeMenu({ refocus: true });
+          setGroupColor(gid, c);
+        };
+        pal.appendChild(b);
+      }
+      m.appendChild(pal);
+      if (colors[gid] !== undefined) item('Automatic color', () => setGroupColor(gid, null));
+
+      label('Members');
+      const sel = selectionForGroup().ids;
+      item(`Add selected (${sel.length})`, () => memberFlow(gid, sel, true)).disabled = !sel.length;
+      item(`Remove selected (${sel.length})`, () => memberFlow(gid, sel, false)).disabled = !sel.length;
+      item('Select members', () => selectMembers(gid)).disabled = !members.length;
+      label('Group');
+      const order = session.groups.sorted.map((g) => g.id);
+      const at = order.indexOf(gid);
+      item('Move left', () => G.moveGroup(session, gid, at >= 2 ? order[at - 2] : null).catch((e) => say(e.message, 'err'))).disabled = at <= 0;
+      item('Move right', () => G.moveGroup(session, gid, order[at + 1]).catch((e) => say(e.message, 'err'))).disabled = at >= order.length - 1;
+      item('Delete group…', () => deleteFlow(gid));
+    },
+  });
+  focusGroup = gid;
+  render();
+}
+
+function openMoreMenu() {
+  const t = $('more');
+  if (menuTrigger === t) return closeMenu({ refocus: true });
+  const r = t.getBoundingClientRect();
+  openMenu({
+    x: r.right - 200,
+    y: r.bottom + 4,
+    trigger: t,
+    label: 'More',
+    build: (m, item) => {
+      const inGrid = viewing('grid');
+      item('Expand all folders', () => {
+        collapsed().clear();
+        render();
+      }).disabled = !inGrid || !session;
+      item('Collapse all folders', () => {
+        if (!session) return;
+        for (const row of Luna.folderTree(session).rows) if (row.isFolder) collapsed().add(row.id);
+        render();
+      }).disabled = !inGrid || !session;
+      if (inGrid) item('Settings…', () => showView('settings'));
+      else item('Back to the grid', () => showView('grid'));
+    },
+  });
 }
 
 document.addEventListener('pointerdown', (e) => {
-  if (!$('menu').hidden && !$('menu').contains(e.target)) closeMenu();
+  if ($('menu').hidden || $('menu').contains(e.target)) return;
+  // A click on the menu's own trigger toggles it (its click handler closes it).
+  const key = menuTrigger?.dataset.focus;
+  if (menuTrigger?.contains(e.target) || (key && e.target.closest?.(`[data-focus="${CSS.escape(key)}"]`))) return;
+  closeMenu();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    if (!$('menu').hidden) closeMenu();
-    else if (!$('newPanel').hidden) $('newPanel').hidden = true;
-  }
+  // Escape is LUNA's unless something of ours is open.
+  if (e.key !== 'Escape' || dialogOpen) return;
+  if (!$('menu').hidden) closeMenu({ refocus: true });
+  else if (!$('newPanel').hidden && $('newPanel').contains(document.activeElement)) closeNewPanel();
+  else if (viewing('settings')) showView('grid');
+  else return;
+  e.preventDefault();
 });
+
+// Space is LUNA's transport. A focused button would also take it, so on a button claim every Space
+// (any modifiers, down and up) and click the button once on release; elsewhere Space goes to LUNA.
+let spaceButton = null;
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.isComposing || e.code !== 'Space') return;
+  if (!(e.target instanceof HTMLButtonElement) || e.target.disabled) return;
+  e.preventDefault();
+  if (!e.repeat) spaceButton = e.target;
+});
+document.addEventListener('keyup', (e) => {
+  if (e.code !== 'Space' || !(e.target instanceof HTMLButtonElement)) return;
+  e.preventDefault();
+  const b = spaceButton;
+  spaceButton = null;
+  if (b === e.target && !b.disabled) b.click();
+});
+document.addEventListener('focusout', () => (spaceButton = null));
 
 function explainEdit(r, what) {
   if (r.method === 'recreate') say(`${what}. LUNA wouldn't change it in place, so the group was made again (two undo steps).`, 'warn');
@@ -712,7 +942,7 @@ async function deleteFlow(gid) {
   const group = session.groups.byId(gid);
   if (!group) return;
   const n = (group.members.value ?? []).length;
-  const ok = await ask(`Delete the group "${group.name.value}"? It has ${plural(n, 'member')}. The tracks stay; only the group goes. Undo brings it back.`, { ok: 'Delete', danger: true });
+  const ok = await ask(`Delete ${group.name.value}?`, { text: `It has ${plural(n, 'member')}. The tracks stay; only the group goes. Undo brings it back.`, ok: 'Delete' });
   if (!ok) return;
   try {
     const name = group.name.value;
@@ -850,7 +1080,7 @@ async function bindSession() {
   $('newPanel').hidden = true;
   session = luna.sessions.current();
   if (!session) {
-    $('status').textContent = 'no session open';
+    setStatus('no session open');
     say('');
     render();
     return;
@@ -860,7 +1090,7 @@ async function bindSession() {
   await session.buses.load();
   await session.groups.load();
   if (session !== bound) return;
-  $('status').textContent = session.name.value ?? session.uid;
+  statusText = session.name.value ?? session.uid;
   say('');
 
   try {
@@ -916,22 +1146,22 @@ async function bindSession() {
 }
 
 function bindControls() {
-  for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => showTab(b.dataset.tab);
   $('newGroup').onclick = openNewPanel;
-  $('newCancel').onclick = () => ($('newPanel').hidden = true);
+  $('more').onclick = openMoreMenu;
+  $('settingsDone').onclick = () => showView('grid');
+  $('newCancel').onclick = closeNewPanel;
   $('newCreate').onclick = createFromPanel;
+  let composing = false;
+  $('newName').addEventListener('compositionstart', () => (composing = true));
+  $('newName').addEventListener('compositionend', () => (composing = false));
   $('newName').onkeydown = (e) => {
-    if (e.key === 'Enter') createFromPanel();
+    if (e.key === 'Enter' && !composing && !e.isComposing) createFromPanel();
   };
   $('filter').oninput = render;
-  $('expandAll').onclick = () => {
-    collapsed().clear();
-    render();
-  };
-  $('collapseAll').onclick = () => {
-    if (!session) return;
-    for (const r of Luna.folderTree(session).rows) if (r.isFolder) collapsed().add(r.id);
-    render();
+  $('troubleToggle').onclick = () => {
+    const open = $('troubleToggle').getAttribute('aria-expanded') !== 'true';
+    $('troubleToggle').setAttribute('aria-expanded', String(open));
+    $('trouble').hidden = !open;
   };
   bindSettingsControls();
   bindTroubleshooting();
@@ -945,7 +1175,7 @@ async function connect() {
       luna = await Luna.connect();
       break;
     } catch (e) {
-      $('status').textContent = e instanceof Luna.NotRunning ? 'waiting for LUNA…' : e.message;
+      setStatus(e instanceof Luna.NotRunning ? 'waiting for LUNA…' : e.message);
       await new Promise((r) => setTimeout(r, 1500));
     }
   }
@@ -955,7 +1185,7 @@ async function connect() {
   await luna.sessions.ready();
   luna.sessions.focused.onChange(bindSession);
   luna.status.onChange(() => {
-    if (luna.status.value === 'disconnected') $('status').textContent = 'reconnecting…';
+    if (luna.status.value === 'disconnected') setStatus('reconnecting…');
   });
   await bindSession();
 }
