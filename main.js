@@ -10,6 +10,7 @@ const M = GMMoves;
 const F = GMFacts;
 const S = GMSmart;
 const P = GMPresets;
+const T = GMStrips;
 
 let luna;
 let session;
@@ -58,8 +59,7 @@ let settings = { ...DEFAULT_SETTINGS };
 
 function normalizeSettings(s) {
   const out = { ...DEFAULT_SETTINGS, ...(s && typeof s === 'object' ? s : {}) };
-  out.defaultLinks = G.ATTRS.filter((a) => (Array.isArray(out.defaultLinks) ? out.defaultLinks : []).includes(a));
-  if (!out.defaultLinks.length) out.defaultLinks = [...DEFAULT_SETTINGS.defaultLinks];
+  out.defaultLinks = G.ATTRS.filter((a) => (Array.isArray(out.defaultLinks) ? out.defaultLinks : DEFAULT_SETTINGS.defaultLinks).includes(a));
   out.syncSelection = out.syncSelection !== false;
   out.allowRecreate = out.allowRecreate !== false;
   out.groupSwitch = out.groupSwitch === true;
@@ -142,8 +142,6 @@ function fillLinkToggle(box, on, onChange) {
     b.setAttribute('aria-pressed', String(on.includes(a)));
     b.onclick = () => {
       const pressed = b.getAttribute('aria-pressed') !== 'true';
-      const next = linksIn(box).filter((x) => x !== a).concat(pressed ? [a] : []);
-      if (!next.length) return say('A group needs at least one link.', 'warn');
       b.setAttribute('aria-pressed', String(pressed));
       onChange?.(linksIn(box));
     };
@@ -154,7 +152,9 @@ const linksIn = (box) => [...box.querySelectorAll('button[data-link]')].filter((
 
 // ---- Views: the grid, or Settings in its place (from the ••• menu) ---------------------------------------
 
+let mainView = 'grid'; // grid or strips: where Settings goes back to
 function showView(name) {
+  if (name !== 'settings') mainView = name;
   document.body.dataset.view = name;
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== `view-${name}`;
   if (name === 'settings') {
@@ -162,6 +162,8 @@ function showView(name) {
     refreshPresets();
     $('settingsDone').focus();
   } else $('more').focus();
+  for (const b of $('viewToggle').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === name));
+  render();
 }
 const viewing = (name) => !$(`view-${name}`).hidden;
 
@@ -256,6 +258,7 @@ function render() {
     renderQueued = false;
     if (paint) return; // never rebuild mid-drag; the drag ends with a render
     renderGrid();
+    renderStrips();
   });
 }
 
@@ -1010,7 +1013,7 @@ async function createFromPanel() {
   const name = $('newName').value.trim() || 'Group';
   $('newCreate').disabled = true;
   try {
-    const g = await G.createGroup(session, { name, attributes, members: newIds });
+    const g = await G.createGroup(luna, session, { name, attributes, members: newIds });
     closeNewPanel();
     say(`Made ${g.name.value} with ${plural(newIds.length, 'member')}.`, 'ok');
   } catch (e) {
@@ -1232,8 +1235,8 @@ function openMoreMenu() {
         render();
       }).setAttribute('aria-label', `Show what moves: ${settings.showMoves ? 'on' : 'off'}`);
       item('Show all tracks', () => showAllHidden()).disabled = !session || hiddenKey(hiddenNow()) === '';
-      if (inGrid) item('Settings…', () => showView('settings'));
-      else item('Back to the grid', () => showView('grid'));
+      if (!viewing('settings')) item('Settings…', () => showView('settings'));
+      else item(mainView === 'strips' ? 'Back to the strips' : 'Back to the grid', () => showView(mainView));
     },
   });
 }
@@ -1255,7 +1258,7 @@ document.addEventListener('keydown', (e) => {
   else if (!$('foldersPanel').hidden && $('foldersPanel').contains(document.activeElement)) closeFoldersPanel();
   else if (!$('rulesPanel').hidden && $('rulesPanel').contains(document.activeElement)) closeRulesPanel();
   else if (!$('presetPanel').hidden && $('presetPanel').contains(document.activeElement)) closePresetPanel();
-  else if (viewing('settings')) showView('grid');
+  else if (viewing('settings')) showView(mainView);
   else return;
   e.preventDefault();
 });
@@ -1298,13 +1301,15 @@ async function renameFlow(gid) {
   }
 }
 
+const NO_LINKS_REFUSED = 'LUNA wouldn\'t take the last link off. Switch the group off in LUNA instead: its strip still works.';
+
 async function changeLinks(gid, attributes) {
   const group = session?.groups.byId(gid);
   if (!group) return;
-  if (!attributes.length) return say('A group needs at least one link. Use Delete group to remove it.', 'warn');
   try {
     const r = await G.setGroupLinks(luna, session, group, attributes, { allowRecreate: settings.allowRecreate });
-    explainEdit(r, `${group.name.value ?? 'Group'} links: ${G.linkLetters(attributes)}`);
+    if (!attributes.length && r.error) say(NO_LINKS_REFUSED, 'err');
+    else explainEdit(r, attributes.length ? `${group.name.value ?? 'Group'} links: ${G.linkLetters(attributes)}` : `${group.name.value ?? 'Group'} has no links: only its strip moves it`);
     render();
   } catch (e) {
     say(`Couldn't change the links: ${e.message}`, 'err');
@@ -1387,19 +1392,16 @@ async function setLinkForGroups(gids, attr, on) {
     const now = group.attributes.value ?? [];
     const next = on ? G.ATTRS.filter((a) => a === attr || now.includes(a)) : now.filter((a) => a !== attr);
     if (next.join() === now.join()) continue;
-    if (!next.length) {
-      skipped.push(group.name.value);
-      continue;
-    }
     try {
-      await G.setGroupLinks(luna, session, group, next, { allowRecreate: settings.allowRecreate });
-      changed++;
+      const r = await G.setGroupLinks(luna, session, group, next, { allowRecreate: settings.allowRecreate });
+      if (r.error && r.method === 'none') skipped.push(group.name.value);
+      else changed++;
     } catch (e) {
       say(`Couldn't change ${group.name.value}: ${e.message}`, 'err');
       return render();
     }
   }
-  say(`${G.ATTR_LABEL[attr]} ${on ? 'on' : 'off'} for ${plural(changed, 'group')}${changed > 1 ? ` (${changed} undo steps)` : ''}.${skipped.length ? ` Left ${M.list(skipped)} alone: a group needs a link.` : ''}`, skipped.length ? 'warn' : 'ok');
+  say(`${G.ATTR_LABEL[attr]} ${on ? 'on' : 'off'} for ${plural(changed, 'group')}${changed > 1 ? ` (${changed} undo steps)` : ''}.${skipped.length ? ` LUNA refused it for ${M.list(skipped)}.` : ''}`, skipped.length ? 'warn' : 'ok');
   render();
 }
 
@@ -1590,6 +1592,7 @@ function bindSmartUpdates() {
  */
 async function updateSmart({ only = null, manual = false } = {}) {
   if (!session) return;
+  if (trimming && !manual) return void smartTimer?.poke(); // not in the middle of a fader drag
   if (smartBusy) {
     smartAgain = true;
     return;
@@ -2297,7 +2300,6 @@ function presetRow(c) {
     b.setAttribute('aria-pressed', String(c.links.includes(a)));
     b.onclick = () => {
       const next = G.toggledLinks(c.links, a);
-      if (!next.length) return say('A group needs at least one link.', 'warn');
       c.links = next;
       b.setAttribute('aria-pressed', String(next.includes(a)));
     };
@@ -2535,6 +2537,330 @@ async function refreshPresets() {
   renderPresets();
 }
 
+// ---- Strips (spec 8.1): trim, mute, solo and level per group ----------------------------------------------
+
+const TRIM_TAPER = Luna.Taper.named('+12'); // the strip's fader travels like LUNA's
+let trims = {}; // group id -> { db, held }: where each strip stands, stored with the session
+let trimLogs = new Map(); // group id -> its trims, to follow LUNA's undo and redo
+const trimOf = (gid) => trims[gid] ?? T.NO_TRIM;
+let stripOffs = []; // listeners of the strips on screen; meters are only followed while they show
+let stripKey = null; // what the strips were built from
+let stripGen = 0;
+let trimming = null; // the drag under way: { trim, cancel }
+const stripsLoaded = new WeakSet(); // channels whose controls have been read
+
+const stripsShowing = () => viewing('strips') && document.visibilityState !== 'hidden';
+const dbText = (v) => v <= -90 ? '−∞' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
+
+function clearStrips() {
+  trimming?.cancel();
+  stripGen++;
+  stripKey = null;
+  for (const off of stripOffs) off();
+  stripOffs = [];
+}
+
+/** Tracks outside the group that LUNA moves along (other Mix groups, selection grouping). */
+function alsoMoves(g) {
+  const members = new Set(g.members.value ?? []);
+  const state = M.contextState(session);
+  const out = new Set();
+  for (const id of members) for (const x of M.localAffected(session, id, 'mix', state)) if (!members.has(x)) out.add(x);
+  return [...out].map((id) => (session.tracks.byId(id) ?? session.buses.byId(id))?.name.value).filter(Boolean);
+}
+
+async function renderStrips() {
+  if (trimming) return; // never rebuild under a drag; it ends with a render
+  if (!session || !stripsShowing()) {
+    if (stripKey !== null || stripOffs.length) clearStrips();
+    if (!session) {
+      $('strips').replaceChildren();
+      $('stripsEmpty').hidden = false;
+      $('stripsEmpty').textContent = luna ? 'Open a session in LUNA.' : `Group Manager is ${statusText}`;
+    }
+    return;
+  }
+  const filter = $('filter').value.trim().toLowerCase();
+  const on = G.groupsOn(session);
+  const list = cache.cols
+    .map((c, i) => ({ id: c.id, g: session.groups.byId(c.id), name: c.name, color: groupColorValue(c.id, i), on: on ? on.has(c.id) : null }))
+    .filter((x) => x.g && (!filter || x.name.toLowerCase().includes(filter)))
+    .map((x) => ({ ...x, chans: T.channelsOf(session, x.g), also: alsoMoves(x.g) }));
+  const key = JSON.stringify([session.uid, list.map((x) => [x.id, x.name, x.color, x.on, x.chans.map((ch) => [ch.id, ch.name.value]), x.also])]);
+  if (key === stripKey) return;
+  clearStrips();
+  stripKey = key;
+  const gen = stripGen;
+  const fresh = [...new Set(list.flatMap((x) => x.chans))].filter((ch) => !stripsLoaded.has(ch));
+  if (fresh.length) {
+    try {
+      await T.loadChannels(fresh);
+      fresh.forEach((ch) => stripsLoaded.add(ch));
+    } catch (e) {
+      if (gen === stripGen) {
+        stripKey = null;
+        say(`Couldn't read the faders: ${e.message}`, 'err');
+      }
+      return;
+    }
+    if (gen !== stripGen) return;
+  }
+  const focusKey = document.activeElement?.closest?.('#strips') ? document.activeElement.dataset.focus : null;
+  const left = $('strips').scrollLeft;
+  $('strips').replaceChildren(...list.map(strip));
+  $('strips').scrollLeft = left;
+  $('stripsEmpty').hidden = list.length > 0;
+  $('stripsEmpty').textContent = filter ? 'No group matches the filter.' : 'No groups yet. Make one with + Group.';
+  if (focusKey) $('strips').querySelector(`[data-focus="${CSS.escape(focusKey)}"]`)?.focus();
+}
+
+function strip(x) {
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+  const box = el('div', `strip${x.on === false ? ' off' : ''}`);
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', x.name);
+  const bar = el('div', 'sbar');
+  bar.style.background = F.hex(x.color);
+  const name = el('div', 'sname', x.name);
+  name.title = `${x.name}\n${x.chans.map((ch) => ch.name.value).join('\n')}`;
+  const count = el('div', 'scount', x.on === false ? `${x.chans.length} · off` : plural(x.chans.length, 'member'));
+  const read = el('div', 'sread', '0.0');
+  read.title = 'How far this strip has moved its members, in dB';
+
+  // The fader holds its place, like a VCA: it says how far it has moved its members.
+  const row = el('div', 'sfader');
+  const track = el('div', 'strack');
+  track.tabIndex = x.chans.length ? 0 : -1;
+  track.dataset.focus = `trim:${x.id}`;
+  track.setAttribute('role', 'slider');
+  track.setAttribute('aria-orientation', 'vertical');
+  track.setAttribute('aria-label', `${x.name} trim, dB`);
+  track.setAttribute('aria-valuemin', String(T.FLOOR));
+  track.setAttribute('aria-valuemax', String(TRIM_TAPER.maxDb));
+  track.setAttribute('aria-disabled', String(!x.chans.length));
+  track.title = 'Drag to move every member by the same dB (Shift: fine). Arrow keys: 0.5 dB, with Shift 0.1 dB. Double-click: back to 0. Right-click: more.';
+  const thumb = el('div', 'sthumb');
+  const zero = el('div', 'szero');
+  zero.style.top = `calc(9px + (100% - 18px) * ${1 - TRIM_TAPER.toNormalized(0)})`;
+  track.append(zero, thumb);
+  const meter = el('div', 'smeter');
+  const fill = el('div', 'sfill');
+  meter.appendChild(fill);
+  meter.title = 'Level of the loudest member. Click to clear the clip light.';
+  row.append(track, meter);
+
+  // Always there, so nothing shifts when it has something to say.
+  const note = el('div', 'snote');
+  const idleNote = () => {
+    note.textContent = x.also.length ? `+${x.also.length} also move` : '';
+    note.title = x.also.length ? `LUNA moves these along, through other groups or the selection:\n${x.also.join('\n')}` : '';
+  };
+  idleNote();
+  const show = (db, limited = []) => {
+    thumb.style.top = `calc((100% - 18px) * ${1 - TRIM_TAPER.toNormalized(db)})`;
+    read.textContent = dbText(db);
+    track.setAttribute('aria-valuenow', String(db));
+    track.setAttribute('aria-valuetext', `${dbText(db)} dB`);
+    if (limited.length) {
+      note.textContent = `${limited.length} at max`;
+      note.title = `At the top of the fader: ${limited.map((ch) => ch.name.value).join(', ')}`;
+    } else idleNote();
+  };
+  const rest = () => show(trimOf(x.id).db);
+  rest();
+  const s = session;
+  const keepTrim = (state) => {
+    trims[x.id] = state;
+    T.saveTrim(s, x.id, state).catch((e) => say(`Couldn't store where ${x.name}'s fader is: ${e.message}`, 'err'));
+  };
+  let nudging = false; // a trim is being finished: no new one until the strip knows where it is
+  const finish = async (trim, db) => {
+    const from = trimOf(x.id);
+    nudging = true;
+    const limited = trim.limited.map((ch) => ch.name.value);
+    try {
+      const r = await trim.end();
+      if (s !== session || !r || db === from.db) return;
+      if (!trimLogs.has(x.id)) trimLogs.set(x.id, T.createLog());
+      T.logTrim(trimLogs.get(x.id), from, r);
+      keepTrim(r.state);
+      say(`${x.name} at ${dbText(db)} dB.${limited.length ? ` At the top of the fader: ${M.list(limited)}.` : ''}`, limited.length ? 'warn' : 'ok');
+    } catch (e) {
+      say(`Couldn't trim ${x.name}: ${e.message}`, 'err');
+    } finally {
+      nudging = false;
+      rest();
+    }
+  };
+  const goTo = async (db) => {
+    if (nudging || trimming || !x.chans.length || db === trimOf(x.id).db) return;
+    const trim = T.beginTrim(x.chans, trimOf(x.id));
+    trim.move(db);
+    show(db, trim.limited);
+    await finish(trim, db);
+  };
+  track.ondblclick = () => goTo(0);
+  const stripMenu = (px, py) =>
+    openMenu({
+      x: px,
+      y: py,
+      trigger: track,
+      label: `${x.name} strip`,
+      build: (m, item) => {
+        const at0 = trimOf(x.id).db === 0;
+        item('Back to 0 dB (moves the tracks)', () => goTo(0)).disabled = at0 || !x.chans.length;
+        item('Call this 0 dB (tracks stay)', () => {
+          trimLogs.delete(x.id); // an undo from here on is about levels measured from the new 0
+          keepTrim(T.NO_TRIM);
+          rest();
+          say(`${x.name}'s fader is at 0 again. Nothing moved.`, 'ok');
+        }).disabled = at0;
+      },
+    });
+  row.oncontextmenu = (e) => {
+    e.preventDefault();
+    if (!trimming) stripMenu(e.clientX, e.clientY);
+  };
+  track.onpointerdown = (e) => {
+    if (e.button !== 0 || e.ctrlKey || trimming || nudging || !x.chans.length) return;
+    e.preventDefault();
+    track.focus();
+    const trim = T.beginTrim(x.chans, trimOf(x.id));
+    const h = Math.max(40, track.clientHeight - thumb.offsetHeight);
+    let y = e.clientY;
+    let db = trimOf(x.id).db;
+    let pos = TRIM_TAPER.toNormalized(db);
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (ev.clientY === y) return;
+      pos = Math.max(0, Math.min(1, pos + ((y - ev.clientY) / h) * (ev.shiftKey ? 0.2 : 1)));
+      y = ev.clientY;
+      const raw = TRIM_TAPER.toDb(pos);
+      const next = raw <= -90 ? T.FLOOR : Math.round(raw * 10) / 10 || 0;
+      if (next === db) return;
+      db = next;
+      trim.move(db);
+      show(db, trim.limited);
+    };
+    const stop = (ev) => {
+      if (!trimming || (ev?.pointerId !== undefined && ev.pointerId !== e.pointerId)) return;
+      trimming = null;
+      window.removeEventListener('pointermove', move);
+      for (const t of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(t, stop);
+      track.removeEventListener('lostpointercapture', stop);
+      box.classList.remove('active');
+      finish(trim, db);
+      render();
+    };
+    trimming = { trim, cancel: () => stop() };
+    box.classList.add('active');
+    window.addEventListener('pointermove', move);
+    for (const t of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(t, stop);
+    track.addEventListener('lostpointercapture', stop);
+    try {
+      track.setPointerCapture(e.pointerId);
+    } catch {
+      /* the pointer is already gone; the window listeners end the drag */
+    }
+  };
+  track.onkeydown = (e) => {
+    if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault();
+      const r = track.getBoundingClientRect();
+      return stripMenu(r.right, r.top);
+    }
+    const dir = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+    if (!dir || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const now = trimOf(x.id).db;
+    const next = now <= -90 ? (dir > 0 ? -90 + 0.5 : now) : now + dir * (e.shiftKey ? 0.1 : 0.5);
+    goTo(next <= -90 ? T.FLOOR : Math.min(TRIM_TAPER.maxDb, Math.round(next * 10) / 10 || 0));
+  };
+
+  // LUNA's undo and redo move the faders; the strip goes with them. A moment's wait, so every
+  // member has arrived.
+  let checkTimer = null;
+  const checkUndo = () => {
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(() => {
+      if (trimming || nudging) return checkUndo();
+      const state = trimLogs.has(x.id) ? T.followUndo(trimLogs.get(x.id), x.chans) : null;
+      if (!state) return;
+      keepTrim(state);
+      rest();
+    }, 80);
+  };
+  stripOffs.push(() => clearTimeout(checkTimer));
+  for (const ch of x.chans) stripOffs.push(ch.gain.real.onChange(checkUndo));
+  checkUndo(); // an undo while the grid was showing
+  // The other Group Manager page (window or editor) moved it.
+  const stored = s.storage.context(G.VIEW_CONTEXT).value(x.id, 'trim');
+  stripOffs.push(
+    stored.onChange(() => {
+      if (trimming || nudging || !stored.value) return;
+      trims[x.id] = T.normalizeTrim(stored.value);
+      rest();
+    }),
+  );
+
+  const btns = el('div', 'sbtns');
+  const paints = [];
+  for (const [kind, letter, label] of [['mute', 'M', 'Mute'], ['solo', 'S', 'Solo']]) {
+    const b = el('button', kind, letter);
+    b.type = 'button';
+    b.dataset.focus = `${kind}:${x.id}`;
+    b.setAttribute('aria-label', `${label} ${x.name}`);
+    let busy = false;
+    const paintBtn = () => {
+      const st = T.switchState(x.chans, kind);
+      b.disabled = st === 'none';
+      b.setAttribute('aria-pressed', st === 'mixed' ? 'mixed' : String(st === 'on'));
+      b.title = st === 'mixed' ? `Some members are ${kind === 'mute' ? 'muted' : 'soloed'}. Click to ${kind} them all.` : `${label} every member`;
+    };
+    b.onclick = async () => {
+      if (busy || trimming) return;
+      busy = true;
+      try {
+        await T.toggleSwitch(session, x.chans, kind);
+      } catch (e) {
+        say(`Couldn't ${kind} ${x.name}: ${e.message}`, 'err');
+      }
+      busy = false;
+      paintBtn();
+    };
+    paintBtn();
+    paints.push(paintBtn);
+    btns.appendChild(b);
+  }
+  for (const ch of x.chans) {
+    stripOffs.push(ch.mute.real.onChange(paints[0]));
+    const solo = ch.controls.byId('solo');
+    if (solo) stripOffs.push(solo.real.onChange(paints[1]));
+  }
+
+  // Meters push about 30 times a second each: draw at most once a frame, only with transforms.
+  let queued = false;
+  const draw = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      fill.style.transform = `translateY(${((1 - Math.min(1, T.groupLevel(x.chans))) * 100).toFixed(1)}%)`;
+      if (T.groupClips(x.chans)) meter.classList.add('clip');
+    });
+  };
+  meter.onclick = () => meter.classList.remove('clip');
+  for (const ch of x.chans) stripOffs.push(ch.meter.onChange(draw), ch.meter.clip.onChange(draw));
+
+  box.append(bar, name, count, read, row, note, btns);
+  return box;
+}
+
 // ---- Settings tab and troubleshooting -----------------------------------------------------------------
 
 function renderSettings() {
@@ -2602,6 +2928,26 @@ function bindTroubleshooting() {
       const r = await G.checkRawSet(luna, session, g);
       return { ...r, note: r.name.ok && r.links.ok ? 'Both accepted. Look at Edit > Undo: four steps (rename, rename back, links, links back)?' : 'Refused: Group Manager will use the delete-and-recreate fallback.' };
     });
+  $('checkFaders').onclick = async () => {
+    $('checkFaders').disabled = true;
+    await troubleshoot('Fader check: moving every member of a group', async () => {
+      const g = session.groups.byId($('check2Group').value);
+      if (!g) return 'Pick a group in check 2.';
+      if (smartBusy || presetBusy) return 'Still updating groups. Try again in a moment.';
+      smartBusy = true; // no smart update may add an undo step in between
+      try {
+        const on = G.groupsOn(session);
+        return { groupOn: on ? on.has(g.id) : 'unknown', ...(await T.checkGroupFaders(luna, session, g)) };
+      } finally {
+        smartBusy = false;
+        if (smartAgain) {
+          smartAgain = false;
+          smartTimer?.poke();
+        }
+      }
+    });
+    $('checkFaders').disabled = false;
+  };
   $('checkEscapes').onclick = () =>
     troubleshoot('Check 5: does LUNA undo the escapes in a text value?', async () => {
       const g = session.groups.byId($('check2Group').value);
@@ -2719,6 +3065,7 @@ let follower = null;
 
 async function bindSession() {
   const gen = ++bindGen;
+  clearStrips();
   release();
   onoffStep = 0;
   selected = new Set();
@@ -2735,6 +3082,8 @@ async function bindSession() {
   focusState = null;
   pendingShow = null;
   colors = {};
+  trims = {};
+  trimLogs = new Map();
   smartDefs = {};
   smartKey = null;
   previews = [];
@@ -2775,6 +3124,10 @@ async function bindSession() {
   } catch {
     colors = {};
   }
+  const stored = await T.loadTrims(session).catch(() => ({}));
+  if (stale()) return;
+  trims = stored;
+  stripKey = null; // strips drawn before this show 0: build them again
   try {
     smartDefs = await S.loadDefs(session);
     if (Object.keys(smartDefs).length) S.pruneDefs(session, smartDefs).then((gone) => gone.forEach((id) => delete smartDefs[id])).catch(() => undefined);
@@ -2838,10 +3191,24 @@ async function bindSession() {
 }
 
 function bindControls() {
-  $('newGroup').onclick = openNewPanel;
+  // The new group panel and the warning tints are in the grid.
+  $('newGroup').onclick = () => {
+    if (!viewing('grid')) showView('grid');
+    openNewPanel();
+  };
   $('more').onclick = openMoreMenu;
-  $('warnBtn').onclick = () => toggleWarnings();
-  $('settingsDone').onclick = () => showView('grid');
+  $('warnBtn').onclick = () => {
+    if (viewing('grid')) return toggleWarnings();
+    showView('grid');
+    toggleWarnings(true);
+  };
+  $('settingsDone').onclick = () => showView(mainView);
+  for (const b of $('viewToggle').querySelectorAll('button')) {
+    b.onclick = () => {
+      showView(b.dataset.v);
+      b.focus();
+    };
+  }
   $('newCancel').onclick = closeNewPanel;
   $('newCreate').onclick = createFromPanel;
   $('foldersCancel').onclick = closeFoldersPanel;
@@ -2931,6 +3298,7 @@ async function connect() {
   };
   window.addEventListener('focus', recheck);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && recheck());
+  document.addEventListener('visibilitychange', renderStrips); // no meters while hidden
   document.addEventListener('pointerdown', recheck, { capture: true, passive: true });
   // LUNA can drop this page's connection while it swaps sessions (Session Prep's New Mix). The SDK
   // reconnects by itself; then ask which session is open and bind it again from scratch.

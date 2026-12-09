@@ -178,12 +178,45 @@
   const UNSAFE_TEXT = /["\\\n\r\t]/;
 
   /** Make a group in one undo step. -> Luna.Group */
-  async function createGroup(session, { name, attributes, members = [] }) {
+  let emptyRefused = false;
+  /**
+   * `new_group` for use inside a transaction. No links: ask LUNA for that, and if it refuses, make
+   * the group with Edit; `clearLinks` after the transaction takes it off. -> the group's uid
+   */
+  async function postNewGroup(luna, session, { links, ...payload }) {
+    const post = (csv) => luna.raw.post(`/sessions/${session.uid}/new_group`, { group_attributes: csv, ...payload });
+    let reply = null;
+    if (links.length) reply = await post(links.join(','));
+    else {
+      if (!emptyRefused) reply = await post('').catch(() => void (emptyRefused = true));
+      if (emptyRefused) reply = await post('edit');
+    }
+    return typeof reply?.uid === 'string' ? reply.uid : payload.uid ?? null;
+  }
+
+  /** Make sure these groups have no links (an undo step for each that had). -> names LUNA left linked */
+  async function clearLinks(luna, session, ids) {
+    const kept = [];
+    for (const id of ids) {
+      const g = session.groups.byId(id);
+      if (!g?.attributes.value?.length) continue;
+      const r = await setGroupLinks(luna, session, g, []);
+      if (r.method === 'none') kept.push(g.name.value);
+    }
+    return kept;
+  }
+
+  async function createGroup(luna, session, { name, attributes, members = [] }) {
     const attrs = ATTRS.filter((a) => attributes.includes(a));
-    if (!attrs.length) throw new Error('Pick at least one link (Edit, Mix, Plugin or Send).');
     // Untested whether a command body has the same problem as a set (check 5): play safe.
     if (UNSAFE_TEXT.test(String(name ?? ''))) throw new Error('Leave quotes, backslashes and line breaks out of group names: LUNA can store them with extra backslashes.');
-    return session.groups.add({ name: uniqueName(session, name), attributes: attrs, members: [...new Set(members.map(idOf))] });
+    const g = await session.groups.add({ name: uniqueName(session, name), attributes: attrs.length ? attrs : ['edit'], members: [...new Set(members.map(idOf))] });
+    // The SDK won't make a group without links: take the link off afterwards (a second undo step).
+    if (!attrs.length) {
+      const kept = await clearLinks(luna, session, [g.id]);
+      if (kept.length) throw new Error(`made ${g.name.value}, but LUNA kept its Edit link. Switch the group off in LUNA instead.`);
+    }
+    return g;
   }
 
   // ---- Renaming and links (the gap in spec section 2) --------------------------------------------
@@ -219,9 +252,9 @@
     const members = [...(group.members.value ?? [])];
     const sorted = session.groups.sorted.map((g) => g.id);
     const before = sorted[sorted.indexOf(uid) - 1] ?? null;
-    const csv = ATTRS.filter((a) => attributes.includes(a)).join(',');
+    const links = ATTRS.filter((a) => attributes.includes(a));
     await group.delete();
-    await luna.raw.post(`/sessions/${session.uid}/new_group`, { group_attributes: csv, name, uid, tracks: members });
+    await postNewGroup(luna, session, { links, name, uid, tracks: members });
     // The group comes back at the same path. In LUNA the SDK's mirror can keep the old group's
     // properties there and skip reading the new one, so the grid shows the old name until
     // the next push (an undo/redo). Read it fresh: the node, the list, then its members.
@@ -767,15 +800,18 @@
     return { method: 'recreate', group: g, error: r.error };
   }
 
-  /** Change a group's links: raw `set` of group_attributes, else recreate. Same result shape as renameGroup. */
+  /**
+   * Change a group's links: raw `set` of group_attributes, else recreate. Same result shape as
+   * renameGroup. To no links at all it never recreates: LUNA might refuse such a group, and the old
+   * one would be gone.
+   */
   async function setGroupLinks(luna, session, group, attributes, { allowRecreate = true } = {}) {
     const attrs = ATTRS.filter((a) => attributes.includes(a));
-    if (!attrs.length) throw new Error('A group needs at least one link. Delete it instead.');
     const same = (group.attributes.value ?? []).join() === attrs.join();
     if (same) return { method: 'none', group };
     const r = await rawSetGroup(luna, group, 'group_attributes', attrs.join(','), () => (group.attributes.value ?? []).join() === attrs.join());
     if (r.ok) return { method: 'set', group };
-    if (!allowRecreate) return { method: 'none', group, error: r.error };
+    if (!allowRecreate || !attrs.length) return { method: 'none', group, error: r.error };
     const g = await recreateGroup(luna, session, group, { name: group.name.value ?? 'Group', attributes: attrs });
     return { method: 'recreate', group: g, error: r.error };
   }
@@ -988,6 +1024,8 @@
     renameGroup,
     setGroupLinks,
     toggledLinks,
+    postNewGroup,
+    clearLinks,
     moveGroup,
     dropAfter,
     loadColors,

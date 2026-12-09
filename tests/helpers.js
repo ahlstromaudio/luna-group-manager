@@ -8,6 +8,7 @@ await import('../groups.js');
 await import('../moves.js');
 await import('../smart.js');
 await import('../presets.js');
+await import('../strips.js');
 await import('./fixtures/mix.js');
 
 export { Luna };
@@ -16,6 +17,7 @@ export const G = globalThis.GMGroups;
 export const M = globalThis.GMMoves;
 export const S = globalThis.GMSmart;
 export const P = globalThis.GMPresets;
+export const T = globalThis.GMStrips;
 
 /** The mix fixture, connected. `autoSort`: 'schema1' (default), 'categories', 'schema2' or null. */
 export async function mixSession(options = {}) {

@@ -210,3 +210,22 @@ describe('after New Mix', () => {
     expect((await F.readAutoSort(session)).status).toBe('categories');
   });
 });
+
+describe('groups without links (strips as VCAs)', () => {
+  const bare = P.normalizePreset({ name: 'VCAs', groups: [{ name: 'Low end', links: [], rules: [{ nameHas: ['bass'] }] }, { name: 'Old', rules: [{ nameHas: ['x'] }] }] });
+
+  it('a preset keeps an empty list of links, and drops a group with none stored', () => {
+    expect(bare?.groups.map((g) => [g.name, g.links])).toEqual([['Low end', []]]);
+  });
+
+  it.each([false, true])('makes them, also when LUNA refuses to (refused: %s)', async (refuse) => {
+    const { luna, session } = await mixSession();
+    if (refuse) {
+      const post = luna.raw.post.bind(luna.raw);
+      luna.raw.post = (path, data, ...rest) => (path.endsWith('/new_group') && data.group_attributes === '' ? Promise.reject(new Error('uasrv.invalid_property')) : post(path, data, ...rest));
+    }
+    const r = await P.applyPreset(luna, session, bare);
+    expect(r.made).toEqual(['Low end']);
+    expect(session.groups.items.find((g) => g.name.value === 'Low end').attributes.value ?? []).toEqual([]);
+  });
+});

@@ -27,7 +27,7 @@
       const gname = text(g?.name);
       const links = GMGroups.ATTRS.filter((a) => (Array.isArray(g?.links) ? g.links : []).includes(a));
       const rules = (Array.isArray(g?.rules) ? g.rules : []).map(GMSmart.normalizeRule).filter((r) => Object.keys(r).length);
-      if (!gname || !links.length || !rules.length || groups.some((x) => lower(x.name) === lower(gname))) continue;
+      if (!gname || !Array.isArray(g?.links) || !rules.length || groups.some((x) => lower(x.name) === lower(gname))) continue;
       groups.push({ name: gname, links, color: typeof g.color === 'number' ? g.color >>> 0 : null, rules });
     }
     return groups.length ? { name, groups } : null;
@@ -138,7 +138,7 @@
         direct: GMSmart.folderMembers(tree, r.id, false).length,
         below: plain && rules[0]?.folder?.below === true,
         groupName,
-        links: group?.attributes.value?.length ? [...group.attributes.value] : [...defaultLinks],
+        links: group ? [...(group.attributes.value ?? [])] : [...defaultLinks],
         color: (group ? colors[group.id] : undefined) ?? (typeof folderColor === 'number' ? folderColor >>> 0 : null),
         rules: plain ? null : rules,
       });
@@ -148,7 +148,7 @@
       const name = text(g.name.value);
       if (used.has(g.id) || !rules.length || !name || names.has(lower(name))) continue;
       names.add(lower(name));
-      out.push({ key: g.id, kind: 'smart', name, depth: 0, hasSubfolders: false, direct: 0, below: false, groupName: name, links: [...(g.attributes.value ?? defaultLinks)], color: colors[g.id] ?? null, rules });
+      out.push({ key: g.id, kind: 'smart', name, depth: 0, hasSubfolders: false, direct: 0, below: false, groupName: name, links: [...(g.attributes.value ?? [])], color: colors[g.id] ?? null, rules });
     }
     return out;
   }
@@ -230,16 +230,15 @@
             if (j.add.length) await luna.raw.post(`${base}/add_group_members`, { uid: j.id, tracks: j.add });
             continue;
           }
-          const payload = { group_attributes: j.links.join(','), name: j.name };
-          if (j.add.length) payload.tracks = j.add;
-          const reply = await luna.raw.post(`${base}/new_group`, payload);
-          if (typeof reply?.uid !== 'string') throw new Error(`LUNA did not make the group "${j.name}".`);
-          j.id = reply.uid;
+          j.id = await GMGroups.postNewGroup(luna, session, { links: j.links, name: j.name, ...(j.add.length ? { tracks: j.add } : {}) });
+          if (!j.id) throw new Error(`LUNA did not make the group "${j.name}".`);
         }
       });
       await session.groups.reload().catch(() => undefined);
       await GMSmart.settleMembers(session, work);
     }
+    // LUNA may have refused to make a group without links, and given it one.
+    for (const j of jobs) if (!j.existing && !j.links.length && session.groups.byId(j.id)?.attributes.value?.length) j.relink = true;
     for (const j of jobs) {
       await GMSmart.saveDef(session, j.id, j.def);
       if (j.color === null) continue;

@@ -264,6 +264,12 @@ Per group, in a strip view (a second tab, "Strips"):
 - A summed peak readout per group from members' meters (subscribed only while the tab is
   visible).
 
+**Built 2026-12-09.** LUNA carries a touched write to the rest of a Mix group, but with every member
+touched and written each moves once, in one undo step (verify 7), so it works as described above.
+**Changed the same day (the user's ask):** the fader holds its place like a VCA instead of starting at
+0 on each press, and a group may have no links at all, so only its strip moves it.
+The level shown is the loudest member's, not a sum: LUNA's meter scale isn't documented in dB.
+
 ### 8.2 Copy plugins across a group (feature 6)
 
 - Pick a source member and which of its insert slots to copy.

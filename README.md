@@ -75,13 +75,19 @@ The plan is in [GROUP-MANAGER-SPEC.md](GROUP-MANAGER-SPEC.md). Version 0.1 cover
   template, its groups are made by themselves once the stems are sorted. Any preset can also be
   applied by hand in Settings. Needs a Session Prep version that records the template.
 
-Coming next: group trim and switches, copying plugins across a group, group sets and quick link.
+- **Strips.** Switch from Grid to Strips for a fader per group: drag it to move every member by the
+  same dB, keeping their balance. The fader holds its place and is saved with the session, like a VCA.
+  Switch off all of a group's links and only its strip moves it. It says which members reached the top of their
+  fader and how many tracks outside the group LUNA moves along. Mute and solo the whole group with
+  one click, and see the level of its loudest member.
+
+Coming next: copying plugins across a group, group sets and quick link.
 
 ## How it was checked
 
-- **148 tests** run against the SDK's mock engine (`npm test`), covering the grid model,
+- **168 tests** run against the SDK's mock engine (`npm test`), covering the grid model,
   membership changes, rename and links, colors, what moves, overlap warnings, smart
-  groups, presets and the facts layer.
+  groups, presets, strips and the facts layer.
 - **Checks in real LUNA.** Settings > Troubleshooting has tools that ask LUNA questions the
   SDK's documentation doesn't answer: whether group commands undo as one step inside a
   transaction, whether a group can be renamed in place, where LUNA keeps which groups are on,

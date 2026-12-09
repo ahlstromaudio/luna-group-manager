@@ -68,7 +68,7 @@
     .tools {
       flex: none;
       display: grid;
-      grid-template-columns: minmax(var(--luna-list-tools-height), 1fr) minmax(var(--luna-list-tools-height), 1fr) var(--luna-list-tools-fixed-width) var(--luna-list-tools-height);
+      grid-template-columns: auto minmax(var(--luna-list-tools-height), 1fr) minmax(var(--luna-list-tools-height), 1fr) var(--luna-list-tools-fixed-width) var(--luna-list-tools-height);
       gap: var(--luna-list-tools-gap);
       padding: calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) var(--luna-list-tools-header-gap);
     }
@@ -100,6 +100,8 @@
     /* Messages: a field-colored panel between the tools and the grid. */
     #message { flex: none; margin: 0 calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) var(--luna-list-tools-header-gap); padding: 4px 8px; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-size-radius); color: var(--luna-list-color-text-detail); line-height: 18px; }
     #message:empty, body[data-view="grid"] #message { display: none; }
+    /* In Strips the line is always there, below the strips, so a message never moves a fader. */
+    body[data-view="strips"] #message { display: block; order: 9; height: 26px; margin: 0; padding: 0 10px; line-height: 25px; background: var(--luna-list-color-column-header); border-width: var(--luna-list-size-stroke) 0 0; border-radius: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     #message.ok, #message.err { color: var(--luna-list-color-text-row); }
     .panel { flex: none; margin: 0 calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) var(--luna-list-tools-header-gap); padding: 4px 8px; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-size-radius); color: var(--luna-list-color-text-detail); line-height: 18px; }
 
@@ -181,6 +183,33 @@
     .prow .field, .prow .tbtn { height: 22px; max-width: 220px; }
 
     .view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+    /* ---- Strips: one per group ---- */
+    #strips { flex: 1; min-height: 0; display: flex; overflow: auto; border-top: var(--stroke); }
+    #stripsEmpty { position: absolute; padding: 60px 16px; color: var(--luna-list-color-text-detail); }
+    .strip { flex: none; display: flex; flex-direction: column; align-items: stretch; width: 88px; min-height: 250px; padding: 0 8px 8px; border-right: var(--stroke); text-align: center; }
+    .strip.active { background: var(--luna-list-color-selected-row); }
+    .strip .sbar { flex: none; height: 4px; margin: 0 -8px 6px; }
+    .strip .sname { flex: none; height: 32px; line-height: 16px; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--luna-list-color-text-row); }
+    .strip .scount, .strip .snote { flex: none; height: 16px; line-height: 16px; font-size: 10px; color: var(--luna-list-color-text-index); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .strip .snote { color: var(--warn-mark); }
+    .strip.off .sname, .strip.off .sbar { opacity: 0.5; }
+    .strip .sread { flex: none; height: 20px; margin: 4px 0; line-height: 18px; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-tools-radius); color: var(--luna-list-color-text-row); font-variant-numeric: tabular-nums; }
+    .strip .sfader { flex: 1; min-height: 90px; display: flex; justify-content: center; gap: 8px; }
+    .strip .strack { position: relative; width: 36px; cursor: ns-resize; touch-action: none; }
+    .strip .strack[aria-disabled="true"] { opacity: 0.3; cursor: default; }
+    .strip .strack::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 4px; margin-left: -2px; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: 2px; }
+    .strip .szero { position: absolute; left: 2px; right: 2px; height: 1px; background: var(--luna-list-color-text-index); }
+    .strip .sthumb { position: absolute; left: 5px; right: 5px; height: 18px; border: var(--stroke); border-radius: 3px; background: linear-gradient(var(--luna-list-color-border), var(--luna-list-color-border)) center / 100% 1px no-repeat, var(--luna-list-tools-primary-fill); }
+    .strip .strack:hover .sthumb, .strip.active .sthumb { background-color: var(--luna-list-tools-primary-fill-hover); }
+    .strip .smeter { position: relative; width: 8px; overflow: hidden; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: 2px; }
+    .strip .sfill { position: absolute; inset: 0; transform: translateY(100%); will-change: transform; background: var(--luna-list-footer-action-border); }
+    .strip .smeter.clip::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 5px; background: var(--warn-mark); }
+    .strip .sbtns { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+    .strip .sbtns button { height: 22px; border: var(--stroke); border-radius: var(--luna-list-tools-radius); background: var(--luna-list-tools-field); color: var(--luna-list-tools-text); }
+    .strip .sbtns button:hover:not(:disabled) { color: var(--luna-list-tools-text-hover); }
+    .strip .sbtns button[aria-pressed="true"] { background: var(--warn-mark); color: var(--luna-list-color-list-body); }
+    .strip .sbtns button[aria-pressed="mixed"] { border-color: var(--warn-mark); box-shadow: inset 0 -3px 0 var(--warn-mark); }
 
     /* ---- The grid ---- */
     #gridWrap { flex: 1; min-height: 0; overflow: auto; position: relative; border-top: var(--stroke); }
@@ -323,6 +352,7 @@
 <body data-view="grid">
   <div id="app">
     <div class="tools" role="group" aria-label="Group tools">
+      <div class="toggle" id="viewToggle" role="group" aria-label="View"><button type="button" data-v="grid" aria-pressed="true">Grid</button><button type="button" data-v="strips" aria-pressed="false">Strips</button></div>
       <div class="cluster">
         <button type="button" class="pbtn" id="newGroup" title="Make a group from the selected tracks (here or in LUNA)"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="currentColor" stroke-width="2" fill="none"/></svg><span>Group</span></button>
       </div>
@@ -382,6 +412,11 @@
       </div>
     </section>
 
+    <section class="view" id="view-strips" aria-label="Group strips" hidden>
+      <div id="stripsEmpty" hidden></div>
+      <div id="strips"></div>
+    </section>
+
     <section class="view" id="view-settings" aria-labelledby="settingsHeading" hidden>
       <div class="scroll"><div class="settings">
         <div class="fhead"><span id="settingsHeading">Settings</span><button type="button" class="abtn" id="settingsDone">Done</button></div>
@@ -433,6 +468,7 @@
                   <button type="button" class="tbtn" id="onoffUse" disabled>Use for header switches</button>
                 </div>
                 <span class="note">Step 1 renames the group to its name plus "q" with a hand-made line and back (two undo steps); it unlocks step 2 only if LUNA keeps the quotes as sent. Step 2 writes LUNA's list of groups that are on back unchanged; if it goes wrong, every group switches off and you switch them back on in LUNA. Step 3 switches the group off, or on if it's off. Steps 2 and 3 aren't undo steps (switching a group never is in LUNA).</span></li>
+              <li>Moving every fader in a group. <button type="button" class="tbtn" id="checkFaders">Run fader check</button><span class="note">Uses the group picked in check 2: one that is on, with the Mix link and two or more members. Try it on a copy of a session, stopped. Moves up to four faders down 1 dB and flips their mutes and solos, seven short tests, using undo to put each back. Clears LUNA's redo list. Takes about 15 seconds; leave LUNA alone meanwhile.</span></li>
               <li>Watch LUNA hide a track. <button type="button" class="tbtn" id="recordHide">Record for 10 s</button><span class="note">Click it, then hide a track in LUNA and show it again within 10 seconds. Lists what LUNA changes, so Hide group and Solo focus can do the same. Changes nothing.</span></li>
               <li>Watch LUNA switch a group. <button type="button" class="tbtn" id="recordChanges">Record for 10 s</button><span class="note">Click it, then switch a group off (and on) in LUNA within 10 seconds. Lists every change LUNA sends. Changes nothing.</span></li>
             </ol>
@@ -459,6 +495,7 @@
   <script src="moves.js"></script>
   <script src="smart.js"></script>
   <script src="presets.js"></script>
+  <script src="strips.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

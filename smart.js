@@ -406,7 +406,6 @@
    */
   async function makeGroupsFromFolders(luna, session, picks, { attributes = ['edit', 'mix'], nameStyle = 'short', keepInSync = true, tree = Luna.folderTree(session) } = {}) {
     const attrs = GMGroups.ATTRS.filter((a) => attributes.includes(a));
-    if (!attrs.length) throw new Error('Pick at least one link (Edit, Mix, Plugin or Send).');
     if (session.transport?.playing?.value === true) throw new Error('Stop playback first.');
     const byName = new Map(session.groups.items.map((g) => [lower(g.name.value), g]));
     const taken = new Set(byName.keys());
@@ -448,10 +447,7 @@
             if (add.length) await luna.raw.post(`${base}/add_group_members`, { uid: j.existing.id, tracks: add });
             made.push({ id: j.existing.id, name: j.existing.name.value ?? j.name, folderId: j.folderId, below: j.below, added: add, existed: true, extra: [...have].filter((id) => !j.members.includes(id)) });
           } else {
-            const payload = { group_attributes: attrs.join(','), name: j.name };
-            if (j.members.length) payload.tracks = j.members;
-            const reply = await luna.raw.post(`${base}/new_group`, payload);
-            const uid = typeof reply?.uid === 'string' ? reply.uid : null;
+            const uid = await GMGroups.postNewGroup(luna, session, { links: attrs, name: j.name, ...(j.members.length ? { tracks: j.members } : {}) });
             if (!uid) throw new Error(`LUNA did not make the group "${j.name}".`);
             made.push({ id: uid, name: j.name, folderId: j.folderId, below: j.below, added: j.members, existed: false, extra: [] });
           }
@@ -462,6 +458,7 @@
         session,
         made.map((m) => ({ id: m.id, add: m.added, remove: [] })),
       );
+      if (!attrs.length) await GMGroups.clearLinks(luna, session, made.filter((m) => !m.existed).map((m) => m.id));
     }
 
     if (keepInSync) {
@@ -610,7 +607,6 @@
    */
   async function createSmartGroup(luna, session, { name, attributes, def }, { tree = Luna.folderTree(session), facts } = {}) {
     const attrs = GMGroups.ATTRS.filter((a) => (attributes ?? []).includes(a));
-    if (!attrs.length) throw new Error('Pick at least one link (Edit, Mix, Plugin or Send).');
     const base = String(name ?? '').trim() || 'Smart group';
     if (GMGroups.UNSAFE_TEXT.test(base)) throw new Error('Leave quotes, backslashes and line breaks out of group names: LUNA can store them with extra backslashes.');
     if (session.transport?.playing?.value === true) throw new Error('Stop playback first.');
@@ -619,14 +615,12 @@
     const members = wantedMembers(def, { tree, facts: f });
     let uid = null;
     await session.transaction(NEW_NAME, async () => {
-      const payload = { group_attributes: attrs.join(','), name: n };
-      if (members.length) payload.tracks = members;
-      const reply = await luna.raw.post(`/sessions/${session.uid}/new_group`, payload);
-      uid = typeof reply?.uid === 'string' ? reply.uid : null;
+      uid = await GMGroups.postNewGroup(luna, session, { links: attrs, name: n, ...(members.length ? { tracks: members } : {}) });
     });
     if (!uid) throw new Error(`LUNA did not make the group "${n}".`);
     await session.groups.reload().catch(() => undefined);
     await settleMembers(session, [{ id: uid, add: members, remove: [] }]);
+    if (!attrs.length) await GMGroups.clearLinks(luna, session, [uid]);
     const saved = await saveDef(session, uid, { ...normalizeDef(def), confirmed: true });
     return { id: uid, name: n, members, def: saved };
   }

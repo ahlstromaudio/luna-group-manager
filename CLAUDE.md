@@ -5,7 +5,8 @@ A LUNA Add On for building, checking and using mix groups. Separate from Auto So
 UA's LUNA Builder SDK (`@uaudio/luna-builder-sdk` 3.1.2 Update 2). Plan: `GROUP-MANAGER-SPEC.md`
 (section numbers below refer to it).
 
-Current version: **0.3.0** (2026-12-09): presets from templates. 0.2.0 (2026-12-09): milestones 3, 4a and 4b, the backlog below. 0.1.1
+Current version: **0.4.0** (2026-12-09): strips that work like VCAs, groups without links. 0.3.0
+(2026-12-09): presets from templates. 0.2.0 (2026-12-09): milestones 3, 4a and 4b, the backlog below. 0.1.1
 (2026-12-04): the ui-kit look. 0.1.0 (2026-12-03): milestones 1 and 2.
 - **Milestone 1 built.** Checks 1 to 4 run in LUNA on 2026-12-03 (answers below).
 - **Milestone 2 built** and first tried in LUNA. Rename fell back to recreate (as expected);
@@ -35,7 +36,10 @@ Current version: **0.3.0** (2026-12-09): presets from templates. 0.2.0 (2026-12-
 - **Presets from templates built** (2026-12-09, backlog 8, spec 7.4) and **working in LUNA**. Needs the
   matching Session Prep change (`rememberTemplate`, `markMixDone`).
 
-**Next:** milestone 5 (strips: group trim, mute, solo).
+- **Milestone 5 built** (2026-12-09): the Strips view. Works in LUNA, with
+  holding faders and groups without links (verify 15, 16).
+
+**Next:** milestone 6 (copy plugins, group sets, quick link).
 Report the text-value bug (verify 4b, check 5) to UA.
 
 ## Backlog (the user's notes, 2026-12-08; to talk through before building)
@@ -110,12 +114,13 @@ A wait that returns true once started reads the result before the script finishe
 | `moves.js` | `GMMoves`, no DOM: `whatMoves` (LUNA's `affectedTracks` per link, else the same rule worked out locally), `describe` (the moves line), `overlaps` (shared links, folder + its contents, empty groups) |
 | `smart.js` | `GMSmart`, no DOM: smart group definitions (storage), rule matching, `wantedMembers`, plans and `applyPlans` (one transaction), pins, groups from folders (`folderChoices`, `makeGroupsFromFolders`), `factsKey` for the updater |
 | `presets.js` | `GMPresets`, no DOM: presets from session templates: the stored list, building, planning and applying, Session Prep's `newMix` record, when to apply by itself |
+| `strips.js` | `GMStrips`, no DOM: group trim (`beginTrim`), mute and solo, group level, and the group fader check (verify 7) |
 | `groups.js` | `GMGroups`, no DOM: grid rows and columns, cell states, membership plans, create, rename/links (raw set, else recreate), reorder, group colors, raw dumps, checks 1 and 2 |
-| `main.js` | The window: Grid and Settings tabs, painting, header menu, dialogs, selection sync, troubleshooting |
+| `main.js` | The window: Grid, Strips and Settings views, painting, header menu, dialogs, selection sync, troubleshooting |
 | `index.html` | Layout and styles: the LUNA look from UA's ui-kit (luna style, list window pattern), every value from `vendor/ua-ui-kit/list-window-tokens.css` |
 | `tests/helpers.js` | Sets the `Luna` global, loads the logic files, connects the mix fixture |
 | `tests/fixtures/mix.js` | Mix-template session: nested folders, 5 groups (an overlap on Mix, an empty one), LUNA labels on 3 tracks, Auto Sort data. `autoSort` option: `'schema1'` (default), `'categories'`, `'schema2'`, `null` |
-| `tests/facts.test.js`, `tests/groups.test.js`, `tests/moves.test.js`, `tests/onoff.test.js`, `tests/smart.test.js`, `tests/session.test.js`, `tests/hide.test.js`, `tests/presets.test.js` | 148 tests |
+| `tests/facts.test.js`, `tests/groups.test.js`, `tests/moves.test.js`, `tests/onoff.test.js`, `tests/smart.test.js`, `tests/session.test.js`, `tests/hide.test.js`, `tests/presets.test.js`, `tests/strips.test.js` | 168 tests |
 
 Classic `<script>` globals and a vendored `vendor/luna.global.js`, like Auto Sort.
 
@@ -245,6 +250,34 @@ LUNA holds, so two pages don't overwrite each other's list.
   applying, so the window and editor pages don't both do it; a failure isn't retried.
 - An empty smart group that updates by itself is no longer an overlap warning.
 
+**Groups without links** (2026-12-09, the user's ask: then only the strip moves the members, like a
+VCA). `setGroupLinks(…, [])` is a raw set of `''`, read back; if LUNA refuses it's reported, **never
+done by recreating** (the new group could be refused too and the old one is gone). New groups:
+`G.postNewGroup` tries `new_group` with `''`, else makes it with Edit, and `G.clearLinks` takes that
+off after the transaction (an undo step each). The SDK's `groups.add` refuses an empty list.
+
+**Strips** (spec 8.1, `strips.js`, the `#strips` view; GRID / STRIPS in the tools). One strip per
+group, in LUNA's order; the search field filters them by name.
+- **The fader holds its place, like a VCA** (2026-12-09, the user's ask; it first sprang back to 0):
+  it shows how far the strip has moved its members. State per group `{ db, held }`, stored in
+  `com.ahlstromaudio.group_manager.view`, field `trim` (not an undo step). Travel: LUNA's +12 taper,
+  down to -inf. Double-click: back to 0. Right-click: the same, or Call this 0 dB (tracks stay).
+- `T.beginTrim(chans, state)` touches every member, `move(db)` writes each at its start plus the
+  strip's change, `end()` sends the last move, then releases, and gives the new state. `held`: where a
+  member at an end of its fader would be, so the balance comes back in a later drag; dropped once it
+  was moved off that end. A member at -inf by itself stays. Arrow keys: 0.5 dB (Shift 0.1).
+- Undo: LUNA undoes the faders only. Each trim is logged with the levels before and after
+  (`logTrim`, in memory), and the strip follows when the faders are found at one (`followUndo`).
+  After a reload the log is gone: an undo then leaves the strip where it was.
+- A track that joins a group isn't moved by the strip's current dB, only by later moves.
+- "+N also move": tracks outside the group that LUNA carries along (other Mix groups that are on,
+  selection grouping), worked out with `M.localAffected`.
+- Mute and solo: `T.toggleSwitch`, all members in one transaction; mixed goes to on.
+- The meter is the **loudest member** (0..1 as LUNA sends it), not spec 8.1's sum: the SDK doesn't
+  say how that scale maps to dB. Followed only while the view shows and the page is visible.
+- Strips are rebuilt only when `stripKey` changes, never during a drag (`trimming`); a smart update
+  waits for the drag. Messages go to a fixed line at the bottom.
+
 ## SDK facts learned the hard way
 
 - **After Session Prep's New Mix, the window stayed on the old session** (2026-12-08, LUNA):
@@ -279,6 +312,8 @@ LUNA holds, so two pages don't overwrite each other's list.
   again; as a list (`raw.set(ctx + '/selection_groups', [uids])`) LUNA set it to `null`.
   Both times LUNA switched **every** group off and the editor context became `[]`; the user
   had to switch them back on in LUNA. `parseGroupsOn` still reads the double-quoted form.
+- **`session.undoUid.onChange` merges quick changes** (seen on the mock): three undo steps in one
+  frame call it once. To count steps, use `luna.raw.subscribe` on the session, filtered to `undo_uid`.
 - Mock cue buses have `busType` `cue_0` ... `cue_3` (not `cue`).
 - The mock puts a new folder, and a track moved into a folder, **first** in its parent, so
   the fixture's session order is not the order it was built in.
@@ -368,6 +403,15 @@ Settings > Troubleshooting has the tools. Record each answer here.
    step. So LUNA doesn't double anything, but on Mix the folder's tracks are heard twice as far
    (their fader and the bus). The folder warning is only for groups with Mix, and says that.
 7. Simultaneous `begin`/write/`end` on several gains: undo steps and automation.
+   **Run in LUNA 2026-12-09** (Troubleshooting > "Run fader check", `T.checkGroupFaders`; group on,
+   Edit + Mix, four members all at 0 dB):
+   - Touching and writing **one** member moves the others too: LUNA's grouping applies to an Add
+     On's touched writes.
+   - Touching **all** and writing all: each lands where written (-1 dB, not more), **one undo step**
+     for the drag. In a transaction: the same. Mutes: the same, with and without a transaction.
+   - Not measured: a group that is off or has no Mix link (one undo step?), members at different
+     levels, one holding while the rest move (`unevenFaders`, added since: what a member at the top
+     of its fader does), solos (`allSolosInOneStep`, added since), automation in Write/Touch/Latch.
 8. `effect.copyTo` in a transaction: one undo step?
 9. Reading `com.ahlstromaudio.auto_sort.tracks` in real LUNA, and `onChange` for `lastRun.at` while Auto Sort runs (needs Auto Sort to write `lastRun`).
 10. Window and editor targets both work; `run_hidden` keeps the page alive while hidden.
@@ -385,6 +429,11 @@ Settings > Troubleshooting has the tools. Record each answer here.
     is a member, the empty-space click clears LUNA's selection, header drag to reorder.
 14. Presets in LUNA: **work** (2026-12-09, the user's test): built from the template, then applied
     by itself after a New Mix from it.
+15. Strips in LUNA: **work** (2026-12-09, the user's test): trim, mute, solo, faders that hold, the
+    strip following Cmd+Z; a trim on a group without links is **one undo step**. Still open: the
+    fader check's newer tests, automation in Touch or Latch.
+16. Groups without links: **LUNA accepts them** by raw set of `''`, and they survive saving and
+    reopening (2026-12-09). Still open: `new_group` with `''` (undo steps for a preset of them).
 
 Also to try in LUNA for milestone 2: painting with a real pointer, header drag and drop in
 LUNA's web view (the menu has Move left / Move right as a fallback), selection sync both ways

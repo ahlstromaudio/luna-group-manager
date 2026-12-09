@@ -85,12 +85,13 @@ describe('membership', () => {
   });
 
   it('creates a group with the chosen links', async () => {
-    const { session } = await mixSession();
-    const g = await G.createGroup(session, { name: 'Guitars', attributes: ['mix', 'edit'], members: ['gtrl', 'gtrr', 'gtrl'] });
+    const { luna, session } = await mixSession();
+    const g = await G.createGroup(luna, session, { name: 'Guitars', attributes: ['mix', 'edit'], members: ['gtrl', 'gtrr', 'gtrl'] });
     expect(g.name.value).toBe('Guitars');
     expect(g.attributes.value).toEqual(['edit', 'mix']);
     expect(g.members.value).toEqual(['gtrl', 'gtrr']);
-    await expect(G.createGroup(session, { name: 'X', attributes: [] })).rejects.toThrow(/at least one link/);
+    const bare = await G.createGroup(luna, session, { name: 'VCA', attributes: [], members: ['gtrl'] });
+    expect([bare.attributes.value ?? [], bare.members.value]).toEqual([[], ['gtrl']]);
   });
 });
 
@@ -135,6 +136,15 @@ describe('rename and links', () => {
     expect(session.groups.sorted.map((x) => x.name.value)).toEqual(['Drums', 'Drum Bus Feed', 'Vocals', 'BGVs', 'Empty']);
   });
 
+  it('takes every link off in place, and puts one back', async () => {
+    const { luna, session } = await mixSession();
+    const g = groupNamed(session, 'Vox');
+    expect((await G.setGroupLinks(luna, session, g, [])).method).toBe('set');
+    expect(g.attributes.value ?? []).toEqual([]);
+    expect((await G.setGroupLinks(luna, session, g, ['mix'])).method).toBe('set');
+    expect(g.attributes.value).toEqual(['mix']);
+  });
+
   it('changes links by remaking when a write is refused', async () => {
     const { luna, session } = await mixSession();
     refuseGroupSets(luna);
@@ -143,7 +153,10 @@ describe('rename and links', () => {
     expect(r.method).toBe('recreate');
     expect(r.group.attributes.value).toEqual(['edit', 'mix']);
     expect(r.group.name.value).toBe('Vox');
-    await expect(G.setGroupLinks(luna, session, r.group, [])).rejects.toThrow(/at least one link/);
+    // No links: never by deleting the group.
+    const none = await G.setGroupLinks(luna, session, r.group, []);
+    expect([none.method, !!none.error]).toEqual(['none', true]);
+    expect(session.groups.byId(r.group.id).attributes.value).toEqual(['edit', 'mix']);
   });
 
   it('does nothing without recreate permission when the write is refused', async () => {
