@@ -1,7 +1,7 @@
 {
   "name": "luna_group_manager",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "description": "Group Manager: a LUNA Add On for building, checking and using mix groups",
   "scripts": {

@@ -217,13 +217,13 @@
   function autoSortStatusText(data) {
     switch (data?.status) {
       case 'found':
-        return 'Auto Sort data: found (schema 1)';
+        return 'Session Prep data: found';
       case 'categories':
-        return 'Auto Sort data: found (categories only, no last-run record)';
+        return 'Session Prep data: found (categories)';
       case 'unsupported':
-        return `Auto Sort data: unsupported version (schema ${data.schema})`;
+        return `Session Prep data: unsupported version (schema ${data.schema})`;
       default:
-        return 'Auto Sort data: not found';
+        return 'Session Prep data: not found';
     }
   }
 

@@ -6,7 +6,9 @@ const $ = (id) => document.getElementById(id);
 const ADDON_ID = 'com.ahlstromaudio.group_manager';
 const CACHE_KEY = `${ADDON_ID}.settings`;
 const G = GMGroups;
+const M = GMMoves;
 const F = GMFacts;
+const S = GMSmart;
 
 let luna;
 let session;
@@ -24,16 +26,33 @@ const release = () => {
 };
 
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+// Messages show in the grid's corner, whose height is fixed by the column headers, so a message
+// never pushes the grid down. Settings has its own line. Plain and ok messages clear themselves.
+let message = { text: '', kind: '' };
+let messageTimer = null;
 function say(text, kind = '') {
+  message = { text: text ?? '', kind };
+  clearTimeout(messageTimer);
+  if (message.text && (kind === '' || kind === 'ok')) messageTimer = setTimeout(() => say(''), 8000);
+  paintMessage();
+}
+function paintMessage() {
   const m = $('message');
-  m.textContent = text ?? '';
-  m.className = kind;
+  m.textContent = message.text;
+  m.className = message.kind;
+  const c = $('cmsg');
+  if (c) {
+    c.textContent = message.text;
+    c.className = `cmsg ${message.kind}`;
+    c.title = message.text;
+  }
 }
 
 // ---- Settings (LUNA's preferences; web storage is only a cache before LUNA answers) ----------
 
 // groupSwitch: header switches write LUNA's on/off list; on only after the experiment worked.
-const DEFAULT_SETTINGS = { syncSelection: true, defaultLinks: ['edit', 'mix'], allowRecreate: true, groupSwitch: false };
+// folderNames and keepInSync: the Groups from folders panel's last choices.
+const DEFAULT_SETTINGS = { syncSelection: true, defaultLinks: ['edit', 'mix'], allowRecreate: true, groupSwitch: false, showMoves: true, folderNames: 'short', keepInSync: true, templates: [], folderColors: true };
 let settings = { ...DEFAULT_SETTINGS };
 
 function normalizeSettings(s) {
@@ -43,6 +62,11 @@ function normalizeSettings(s) {
   out.syncSelection = out.syncSelection !== false;
   out.allowRecreate = out.allowRecreate !== false;
   out.groupSwitch = out.groupSwitch === true;
+  out.showMoves = out.showMoves !== false;
+  out.folderNames = out.folderNames === 'full' ? 'full' : 'short';
+  out.keepInSync = out.keepInSync !== false;
+  out.folderColors = out.folderColors !== false;
+  out.templates = S.normalizeTemplates(out.templates);
   return out;
 }
 
@@ -87,6 +111,12 @@ function bindSettingsControls() {
     settings.defaultLinks = on;
     saveSettings();
   });
+  $('folderColors').checked = settings.folderColors;
+  $('folderColors').onchange = () => {
+    settings.folderColors = $('folderColors').checked;
+    saveSettings();
+    render();
+  };
   $('allowRecreate').checked = settings.allowRecreate;
   $('allowRecreate').onchange = () => {
     settings.allowRecreate = $('allowRecreate').checked;
@@ -118,6 +148,7 @@ const linksIn = (box) => [...box.querySelectorAll('button[data-link]')].filter((
 // ---- Views: the grid, or Settings in its place (from the ••• menu) ---------------------------------------
 
 function showView(name) {
+  document.body.dataset.view = name;
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== `view-${name}`;
   if (name === 'settings') {
     renderSettings();
@@ -153,6 +184,7 @@ let focusGroup = null; // the column whose header menu is open
 // from assistive tech, Escape cancels, and focus goes back where it was. (inert and <dialog> are
 // unverified in LUNA's web views, so this does it by hand.)
 let dialogOpen = false;
+let onoffStep = 0; // how far the hand-made line ladder got in this session (Troubleshooting)
 function ask(title, { text = '', input = null, ok = 'OK' } = {}) {
   return new Promise((resolve) => {
     const back = document.activeElement;
@@ -233,9 +265,13 @@ function renderGrid() {
   const tree = Luna.folderTree(session);
   const facts = F.allFacts(session, { tree, autoSort });
   const rows = G.gridRows(session, { tree, collapsed: collapsed(), filter: $('filter').value, facts });
+  smartFactsChanged(tree, facts);
   const cols = G.columns(session).map((c) => ({ ...c, memberSet: new Set(c.members) }));
   cache = { tree, rows, cols };
   displayOrder = rows.map((r) => r.id);
+  const mv = currentMoves();
+  updateWarnings();
+  const warned = warnMarks(rows);
   // The grid is rebuilt on every change LUNA sends: put keyboard focus back on the same control.
   const focusKey = document.activeElement?.closest?.('#grid') ? document.activeElement.dataset.focus : null;
 
@@ -252,9 +288,15 @@ function renderGrid() {
     cw.appendChild(d);
     return d;
   };
+  const msg = line('cmsg', '');
+  msg.id = 'cmsg';
+  msg.setAttribute('role', 'status');
+  msg.setAttribute('aria-live', 'polite');
   line('session', statusText);
   line('counts', cols.length ? `${plural(rows.length, 'row')} · ${plural(cols.length, 'group')}` : 'No groups yet. Select tracks, then + Group.');
   line('sel', '').id = 'selCount';
+  const mline = movesLine(mv);
+  if (mline) cw.appendChild(mline);
   corner.appendChild(cw);
   hr.appendChild(corner);
   cols.forEach((c, i) => hr.appendChild(headerCell(c, i)));
@@ -267,7 +309,10 @@ function renderGrid() {
     tr.dataset.id = r.id;
     if (r.isFolder) tr.classList.add('folder');
     if (selected.has(r.id)) tr.classList.add('sel');
-    tr.appendChild(rowHead(r));
+    tr.appendChild(rowHead(r, mv, warned));
+    if (movesOf(r, mv)?.inside === false) tr.classList.add('moved');
+    const w = warned.rows.get(r.id);
+    if (w) tr.classList.add(w.inside ? 'warned-inside' : 'warned');
     cols.forEach((c, i) => tr.appendChild(cell(c, i, r, tree)));
     tr.appendChild(filler('td'));
     tbody.appendChild(tr);
@@ -276,7 +321,10 @@ function renderGrid() {
   empty.hidden = rows.length > 0;
   if (!rows.length) empty.textContent = $('filter').value ? 'Nothing matches the filter.' : 'This session has no tracks yet.';
   renderSelCount();
+  paintMessage();
   if (focusKey) table.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`)?.focus();
+  if (pendingShow) revealShown();
+  if (editor) updateRulePreview();
 }
 
 // Takes the width the columns don't, so the header band and row lines run to the right edge.
@@ -287,17 +335,29 @@ function filler(tag) {
   return el;
 }
 
+/** A picked color, else the folder's (Settings), else the palette's. -> ARGB number */
+function groupColorValue(gid, index) {
+  if (colors[gid] !== undefined) return colors[gid];
+  if (settings.folderColors && session && cache.tree) {
+    const g = session.groups.byId(gid);
+    const c = S.folderColorFor(cache.tree, { name: g?.name.value ?? '' }, smartDefs[gid]);
+    if (c !== null) return c;
+  }
+  return G.colorOf(colors, { id: gid }, index);
+}
 function groupColor(c, i) {
-  return F.hex(G.colorOf(colors, c, i));
+  return F.hex(groupColorValue(c.id, i));
 }
 
 function headerCell(c, i) {
   const th = document.createElement('th');
   th.className = 'col';
   if (focusGroup === c.id) th.classList.add('focus');
+  if (groupSel.has(c.id)) th.classList.add('gsel');
+  if (showWarn && warnedGroups.has(c.id)) th.classList.add('warned');
   th.dataset.gid = c.id;
   th.draggable = true;
-  th.title = `${c.name}\n${plural(c.members.length, 'member')}\nLinks: ${c.attributes.map((a) => G.ATTR_LABEL[a]).join(', ') || 'none'}\nClick for options, drag to reorder.`;
+  th.title = `${c.name}\n${plural(c.members.length, 'member')}\nLinks: ${c.attributes.map((a) => G.ATTR_LABEL[a]).join(', ') || 'none'}\nClick: select its tracks. Shift-click: select more groups, then change links or on/off for all. Right-click: options. Drag to reorder.`;
   const head = document.createElement('div');
   head.className = 'colhead';
   const chip = document.createElement('div');
@@ -308,35 +368,62 @@ function headerCell(c, i) {
   name.type = 'button';
   name.className = 'gname';
   name.dataset.focus = `g:${c.id}`;
-  name.setAttribute('aria-label', `${c.name}, ${plural(c.members.length, 'member')}: options`);
-  name.setAttribute('aria-expanded', String(focusGroup === c.id));
-  name.setAttribute('aria-controls', 'menu');
+  name.setAttribute('aria-label', `${c.name}, ${plural(c.members.length, 'member')}: select its tracks (Shift+F10 for options)`);
+  name.setAttribute('aria-pressed', String(groupSel.has(c.id)));
   const label = document.createElement('span');
   label.textContent = c.name;
   name.appendChild(label);
   name.onclick = (e) => {
     e.stopPropagation();
-    const r = name.getBoundingClientRect();
-    openGroupMenu(c.id, r.right + 2, r.top, name);
+    clickGroup(c.id, e);
+  };
+  name.onkeydown = (e) => {
+    if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault();
+      const r = name.getBoundingClientRect();
+      openGroupMenu(c.id, r.right + 2, r.top, name);
+    }
   };
   const count = document.createElement('div');
   count.className = 'gcount';
   count.textContent = String(c.members.length);
   head.append(chip, name, count);
+  const def = smartDefs[c.id];
+  if (def) {
+    const mark = document.createElement('div');
+    mark.className = 'gsmart' + (def.auto ? '' : ' manual');
+    mark.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10 4.5A4.2 4.2 0 0 0 2.3 3.6M2 7.5a4.2 4.2 0 0 0 7.7.9" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 1v3h3M10 11V8H7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+    mark.title = `Smart group: ${def.rules.map(S.describeRule).join('; or ') || 'pins only'}.\n${def.auto ? 'Updates by itself' : 'Updates only on Update now'}. A click on a cell pins it.`;
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', def.auto ? 'Smart group' : 'Smart group, manual updates');
+    head.appendChild(mark);
+    th.title += `\nSmart: ${def.rules.map(S.describeRule).join('; or ') || 'pins only'}`;
+    const waiting = previews.find((p) => p.id === c.id);
+    if (waiting) {
+      mark.classList.add('pending');
+      mark.setAttribute('aria-label', 'Smart group, first update waiting');
+      th.classList.add('pending');
+      th.title += `\nFirst update waiting: ${S.describePlan(waiting)}. Click to apply it or keep the group as it is.`;
+    }
+  }
   // On or off in LUNA, shown read-only (switch it in LUNA). Hidden when LUNA's list can't be read.
   const on = session ? G.groupsOn(session) : null;
   if (on) {
     const isOn = on.has(c.id);
     if (!isOn) th.classList.add('off');
-    const badge = document.createElement('div');
+    const badge = document.createElement(settings.groupSwitch ? 'button' : 'div');
     badge.className = 'gpower' + (isOn ? ' on' : '');
     badge.textContent = isOn ? 'ON' : 'OFF';
     if (settings.groupSwitch) {
+      badge.type = 'button';
+      badge.dataset.focus = `p:${c.id}`;
+      badge.setAttribute('aria-pressed', String(isOn));
+      badge.setAttribute('aria-label', `${c.name} on`);
       badge.classList.add('live');
       badge.title = `Group ${isOn ? 'on' : 'off'}. Click to switch it ${isOn ? 'off' : 'on'} (not an undo step, as in LUNA).`;
       badge.onclick = (e) => {
         e.stopPropagation();
-        switchGroup(c.id, !isOn);
+        switchGroup(groupSel.size > 1 && groupSel.has(c.id) ? [...groupSel] : [c.id], !isOn);
       };
     } else {
       badge.title = `Group ${isOn ? 'on' : 'off'} in LUNA. Switch it in LUNA.`;
@@ -357,13 +444,15 @@ function headerCell(c, i) {
     b.title = `${G.ATTR_LABEL[a]} link: ${c.attributes.includes(a) ? 'on' : 'off'}. Click to switch.`;
     b.onclick = (e) => {
       e.stopPropagation();
-      changeLinks(c.id, G.toggledLinks(c.attributes, a));
+      if (groupSel.size > 1 && groupSel.has(c.id)) setLinkForGroups([...groupSel], a, !c.attributes.includes(a));
+      else changeLinks(c.id, G.toggledLinks(c.attributes, a));
     };
     links.appendChild(b);
   }
   head.appendChild(links);
+  head.appendChild(viewButtons(c));
   th.appendChild(head);
-  th.onclick = (e) => openGroupMenu(c.id, e.clientX, e.clientY, name);
+  th.onclick = (e) => clickGroup(c.id, e);
   th.oncontextmenu = (e) => {
     e.preventDefault();
     openGroupMenu(c.id, e.clientX, e.clientY, name);
@@ -404,12 +493,44 @@ function headerCell(c, i) {
   return th;
 }
 
+const EYE = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6s1.8-3.3 5-3.3S11 6 11 6 9.2 9.3 6 9.3 1 6 1 6z" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="6" cy="6" r="1.5" fill="currentColor"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6s1.8-3.3 5-3.3S11 6 11 6 9.2 9.3 6 9.3 1 6 1 6z" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M2 10.5 10 1.5" stroke="currentColor" stroke-width="1.2"/></svg>';
+const TARGET = '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="6" cy="6" r="1.6" fill="currentColor"/></svg>';
+
+/** The header's Hide and Focus toggles. */
+function viewButtons(c) {
+  const box = document.createElement('div');
+  box.className = 'gview';
+  const hidden = hiddenNow();
+  const hid = groupHidden(c.id, hidden);
+  const foc = focusedGroups(hidden).has(c.id);
+  const many = groupSel.size > 1 && groupSel.has(c.id) ? ` (all ${groupSel.size} selected groups)` : '';
+  const mk = (key, pressed, html, label, title, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.focus = `${key}:${c.id}`;
+    b.innerHTML = html;
+    b.setAttribute('aria-pressed', String(pressed));
+    b.setAttribute('aria-label', `${label} ${c.name}`);
+    b.title = title + many;
+    b.disabled = !c.members.length;
+    b.onclick = (e) => {
+      e.stopPropagation();
+      fn(c.id);
+    };
+    box.appendChild(b);
+  };
+  mk('h', hid, hid ? EYE_OFF : EYE, 'Hide', hid ? 'Hidden in LUNA. Click to show its tracks' : 'Hide its tracks in LUNA (and its folders when they are members)', toggleHide);
+  mk('f', foc, TARGET, 'Focus', foc ? 'In focus. Click to show the other tracks again' : 'Focus: hide every track that isn\'t in the group', toggleFocus);
+  return box;
+}
+
 let dragGroup = null;
 function clearDragMarks() {
   for (const el of document.querySelectorAll('.dragover-l, .dragover-r')) el.classList.remove('dragover-l', 'dragover-r');
 }
 
-function rowHead(r) {
+function rowHead(r, mv, warned) {
   const td = document.createElement('td');
   td.className = 'rowhead';
   td.style.paddingLeft = `${4 + r.depth * 16}px`;
@@ -443,11 +564,15 @@ function rowHead(r) {
     const tag = document.createElement('span');
     tag.className = `tag ${f.factsSource ?? ''}`;
     tag.textContent = F.CATEGORY_LABELS[f.category] ?? f.category;
-    tag.title = { autosort: "Auto Sort's category", luna: `LUNA heard: ${f.lunaLabel}`, name: 'From the name' }[f.factsSource] ?? '';
+    tag.title = { autosort: "Session Prep's category", luna: `LUNA heard: ${f.lunaLabel}`, name: 'From the name' }[f.factsSource] ?? '';
     rh.appendChild(tag);
   }
   td.appendChild(rh);
   td.title = [r.name, f?.folderPath ? `in ${f.folderPath}` : '', f?.subtype ? `subtype ${f.subtype}` : ''].filter(Boolean).join(' · ');
+  const m = movesOf(r, mv);
+  if (m) td.title += `\n${m.text}`;
+  const w = warned?.rows.get(r.id);
+  if (w) td.title += `\n${w.inside ? 'Inside: ' : ''}${w.texts.join('\n')}`;
   td.onclick = (e) => clickRow(r.id, e);
   return td;
 }
@@ -474,6 +599,22 @@ function cell(c, i, r, tree) {
     const kids = st.kids === 'empty' ? 'no tracks inside' : `${st.count} of ${st.total} inside in ${c.name}`;
     td.title = `${r.name}: ${kids}${st.self ? '; the folder itself is a member' : ''}.\nClick: add or remove everything inside. Option-click: the folder itself.`;
   }
+  const def = smartDefs[c.id];
+  if (def) {
+    const p = pinState(def, r, tree);
+    if (p) {
+      const pin = document.createElement('span');
+      pin.className = `pin ${p}`;
+      pin.style.setProperty('--pin', color);
+      td.appendChild(pin);
+      td.title += `\nPinned ${p === 'out' ? 'out of' : p === 'in' ? 'into' : 'in or out of'} ${c.name}: the rules don't decide this. Right-click: Remove pin.`;
+      td.title += '\nCmd-click: remove the pin.';
+    } else td.title += `\n${c.name} is a smart group: a click pins it.`;
+    td.oncontextmenu = (e) => {
+      e.preventDefault();
+      openCellMenu(c.id, r, e.clientX, e.clientY);
+    };
+  }
   td.onpointerdown = (e) => startPaint(e, c, r, st);
   td.onpointerenter = () => extendPaint(c.id, r.id, td);
   return td;
@@ -493,6 +634,198 @@ function renderSelCount() {
   if (el) el.textContent = n ? `${plural(n, 'row')} selected` : '';
 }
 
+// ---- What moves (spec 5) ------------------------------------------------------------------------------
+// The selected row's reach, asked of LUNA per link (GMMoves.whatMoves). Asked again only when
+// something it depends on changes: the row, LUNA's selection, grouping, suspended, which groups
+// are on, or any group's links and members.
+
+let moves = null;
+let movesKey = '';
+let movesGen = 0;
+
+/** The row what-moves is about: the last row clicked, else the first selected one. */
+function focusRowId() {
+  if (!session || !settings.showMoves || !selected.size) return null;
+  if (anchor && selected.has(anchor)) return anchor;
+  return displayOrder.find((id) => selected.has(id)) ?? [...selected][0];
+}
+
+function currentMoves() {
+  const id = focusRowId();
+  if (!id) {
+    moves = null;
+    movesKey = '';
+    return null;
+  }
+  const st = M.contextState(session);
+  const key = [
+    id,
+    st.selection.join(','),
+    st.grouping,
+    st.suspended,
+    st.on ? [...st.on].sort().join(',') : '-',
+    cache.cols.map((c) => `${c.id}:${c.attributes.join('')}:${c.members.join(',')}`).join('|'),
+  ].join('#');
+  if (key !== movesKey) {
+    movesKey = key;
+    const gen = ++movesGen;
+    const s = session;
+    M.whatMoves(session, id)
+      .then((m) => {
+        if (gen !== movesGen || s !== session) return; // stale: something changed since
+        moves = m;
+        render();
+      })
+      .catch(() => undefined);
+  }
+  return moves && moves.id === id ? moves : null;
+}
+
+function linkBadge(attr) {
+  const b = document.createElement('span');
+  b.className = `mvl ${attr}`;
+  b.textContent = G.LETTER[attr];
+  b.setAttribute('aria-hidden', 'true');
+  return b;
+}
+
+/**
+ * The links a row moves with, for its tint and tooltip (no badges: they changed the name column's
+ * width). A collapsed folder stands for what moves inside it. -> { inside, text } or null
+ */
+function movesOf(r, mv) {
+  if (!mv || r.id === mv.id) return null;
+  let attrs = mv.rows.get(r.id);
+  let inside = false;
+  if (!attrs && r.isFolder && collapsed().has(r.id) && !$('filter').value) {
+    attrs = new Set();
+    for (const d of cache.tree.descendants(r.id)) for (const a of mv.rows.get(d.id) ?? []) attrs.add(a);
+    inside = true;
+  }
+  if (!attrs?.size) return null;
+  const on = G.ATTRS.filter((a) => attrs.has(a));
+  return { inside, text: `${inside ? 'Something inside moves' : 'Moves'} with ${M.list(on.map((a) => G.ATTR_LABEL[a]))} when ${cache.tree.row(mv.id)?.channel.name.value ?? 'the selected row'} does.` };
+}
+
+/** One line in the corner: what moves with the row, per link. Detail and notes in its tooltip. */
+function movesLine(mv) {
+  if (!mv) return null;
+  const d = M.describe(session, mv);
+  const el = document.createElement('div');
+  el.className = 'cmoves';
+  const title = document.createElement('span');
+  title.className = 'truncate';
+  title.textContent = 'Moves with it';
+  el.appendChild(title);
+  for (const l of d.links) {
+    const part = document.createElement('span');
+    part.className = `mvlink${l.count ? '' : ' none'}`;
+    const n = document.createElement('span');
+    n.textContent = String(l.count);
+    const sr = document.createElement('span');
+    sr.className = 'vh';
+    sr.textContent = `${G.ATTR_LABEL[l.attr]}: `;
+    part.append(linkBadge(l.attr), sr, n);
+    el.appendChild(part);
+  }
+  el.title = [
+    `When ${d.title} moves:`,
+    ...d.links.map((l) => `${G.ATTR_LABEL[l.attr]}: ${l.count ? `${plural(l.count, 'more row')}${l.groups.length ? ` (${l.groups.join(', ')})` : ''}` : 'nothing else'}`),
+    ...d.notes,
+    'The rows that move are tinted.',
+  ].join('\n');
+  return el;
+}
+
+// ---- Overlap warnings (spec 5) ------------------------------------------------------------------------
+
+let warnings = [];
+let warningsKey = null;
+let showWarn = false; // the ⚠ button: tint the rows and groups the warnings are about
+let warnedGroups = new Set();
+let pendingShow = null;
+
+function updateWarnings() {
+  warnings = session ? M.overlaps(session, { tree: cache.tree }) : [];
+  const key = warnings.map((w) => `${w.key}=${w.text}`).join('|');
+  if (key === warningsKey) return;
+  warningsKey = key;
+  if (!warnings.length) showWarn = false;
+  $('warnCount').textContent = String(warnings.length);
+  $('warnBtn').classList.toggle('has', warnings.length > 0);
+  paintWarnButton();
+}
+
+function paintWarnButton() {
+  const n = warnings.length;
+  const b = $('warnBtn');
+  b.setAttribute('aria-pressed', String(showWarn));
+  b.setAttribute('aria-label', n ? `${plural(n, 'warning')}: ${showWarn ? 'shown' : 'show them'} in the grid` : 'No warnings');
+  b.title = n
+    ? `${plural(n, 'warning')}: tracks in groups that share a link, folders held with what's inside them, empty groups.\n${showWarn ? 'Click to stop showing them.' : 'Click to tint them in the grid (hover a tinted row for why).'}`
+    : 'No overlaps or empty groups';
+}
+
+/** Rows and groups to tint while warnings are shown: { rows: Map(id -> { texts, inside }) }. */
+function warnMarks(rows) {
+  const out = new Map();
+  warnedGroups = new Set();
+  if (!showWarn) return { rows: out };
+  for (const w of warnings) {
+    for (const g of w.groups) warnedGroups.add(g);
+    for (const id of w.rows) {
+      if (!out.has(id)) out.set(id, { texts: [], inside: false });
+      out.get(id).texts.push(w.text);
+    }
+  }
+  // A collapsed folder stands for what's inside it.
+  if (!$('filter').value) {
+    for (const r of rows) {
+      if (!r.isFolder || out.has(r.id) || !collapsed().has(r.id)) continue;
+      const texts = new Set();
+      for (const d of cache.tree.descendants(r.id)) for (const t of out.get(d.id)?.texts ?? []) texts.add(t);
+      if (texts.size) out.set(r.id, { texts: [...texts], inside: true });
+    }
+  }
+  return { rows: out };
+}
+
+function toggleWarnings(on = !showWarn) {
+  showWarn = on && warnings.length > 0;
+  paintWarnButton();
+  if (showWarn) {
+    // Bring the first warning into view: open the folders above it and scroll to it.
+    const w = warnings[0];
+    const tree = cache.tree;
+    for (const id of w.rows) {
+      let p = tree.row(id)?.parentId ?? null;
+      while (p) {
+        collapsed().delete(p);
+        p = tree.row(p)?.parentId ?? null;
+      }
+    }
+    pendingShow = { row: w.rows[0] ?? null, gid: w.groups[0] ?? null };
+    say(`${plural(warnings.length, 'warning')} tinted. Hover a tinted row or group for why.`, 'warn');
+  } else if (message.kind === 'warn' && /tinted/.test(message.text)) say('');
+  render();
+}
+
+function revealShown() {
+  const { row, gid } = pendingShow;
+  pendingShow = null;
+  const wrap = $('gridWrap');
+  const head = $('grid').tHead?.offsetHeight ?? 0;
+  const tr = row ? $('grid').querySelector(`tr[data-id="${CSS.escape(row)}"]`) : null;
+  if (tr && (tr.offsetTop - head < wrap.scrollTop || tr.offsetTop + tr.offsetHeight > wrap.scrollTop + wrap.clientHeight)) {
+    wrap.scrollTop = Math.max(0, tr.offsetTop - head - tr.offsetHeight * 2);
+  }
+  const th = gid ? $('grid').querySelector(`th.col[data-gid="${CSS.escape(gid)}"]`) : null;
+  const corner = $('grid').querySelector('th.corner')?.offsetWidth ?? 0;
+  if (th && (th.offsetLeft - corner < wrap.scrollLeft || th.offsetLeft + th.offsetWidth > wrap.scrollLeft + wrap.clientWidth)) {
+    wrap.scrollLeft = Math.max(0, th.offsetLeft - corner - th.offsetWidth * 2);
+  }
+}
+
 // ---- Painting: click a cell, or drag down a column --------------------------------------------------
 
 let paint = null; // { gid, want, self, rows: Map(rid -> td) }
@@ -500,6 +833,15 @@ let paint = null; // { gid, want, self, rows: Map(rid -> td) }
 function startPaint(e, c, r, st) {
   if (e.button !== 0) return;
   e.preventDefault();
+  const def = smartDefs[c.id];
+  if (def && (e.metaKey || e.ctrlKey)) {
+    // Cmd-click: hand the row back to the rules.
+    const ids = r.isFolder && cache.tree ? [r.id, ...G.folderLeaves(cache.tree, r.id)] : [r.id];
+    const pinned = ids.filter((id) => S.pinOf(def, id));
+    if (pinned.length) removePinsFlow(c.id, pinned);
+    else say(`${r.name} isn't pinned in ${c.name}: its rules decide it.`);
+    return;
+  }
   const self = r.isFolder && e.altKey;
   const want = st.kind === 'channel' ? !st.in : self ? !st.self : st.kids !== 'all';
   if (r.isFolder && !self && st.kids === 'empty') return say(`${r.name} has nothing inside to add. Option-click to add the folder itself.`, 'warn');
@@ -533,6 +875,10 @@ async function finishPaint(cancel = false) {
     else ids.push(rid);
   }
   try {
+    if (smartDefs[group.id]) {
+      await pinFlow(group, ids, p.want);
+      return render();
+    }
     const plan = await G.setMembership(group, ids, p.want);
     const n = plan.add.length + plan.remove.length;
     if (n) say(`${p.want ? 'Added' : 'Removed'} ${plural(n, 'member')} ${p.want ? 'to' : 'from'} ${group.name.value}.`, 'ok');
@@ -545,6 +891,7 @@ async function finishPaint(cancel = false) {
 // ---- Selection ----------------------------------------------------------------------------------------
 
 function clickRow(id, e) {
+  groupSel = new Set();
   if (e.shiftKey && anchor && displayOrder.includes(anchor)) {
     const [a, b] = [displayOrder.indexOf(anchor), displayOrder.indexOf(id)].sort((x, y) => x - y);
     if (!(e.metaKey || e.ctrlKey)) selected.clear();
@@ -587,6 +934,26 @@ function followLunaSelection() {
   render();
 }
 
+/**
+ * A click on empty space (the corner, past the last column, below the rows) resets the window:
+ * no rows or groups selected, no warning tints, and LUNA's selection cleared too when the two
+ * are kept in step.
+ */
+function clearAll() {
+  const had = selected.size || groupSel.size || showWarn;
+  selected = new Set();
+  groupSel = new Set();
+  anchor = null;
+  focusGroup = null;
+  if (showWarn) toggleWarnings(false);
+  if (!had) return;
+  render();
+  if (settings.syncSelection && session) {
+    pushedSelection = '';
+    session.selectTimeline({ tracks: [] }).catch(() => undefined);
+  }
+}
+
 /** What a new group is made from: the grid's selection, else LUNA's. Folders bring what's inside them. */
 function selectionForGroup() {
   const tree = cache.tree ?? Luna.folderTree(session);
@@ -612,6 +979,8 @@ function selectionForGroup() {
 let newIds = [];
 function openNewPanel() {
   if (!session) return;
+  $('foldersPanel').hidden = true;
+  $('rulesPanel').hidden = true;
   const { ids, from } = selectionForGroup();
   newIds = ids;
   $('newName').value = G.suggestName(session, ids, cache.tree ?? undefined);
@@ -762,7 +1131,7 @@ function openGroupMenu(gid, x, y, trigger) {
       pal.setAttribute('role', 'group');
       pal.setAttribute('aria-labelledby', 'menuColor');
       const index = session.groups.sorted.findIndex((g) => g.id === gid);
-      const current = G.colorOf(colors, { id: gid }, index);
+      const current = groupColorValue(gid, index);
       for (const c of G.PALETTE) {
         const b = document.createElement('button');
         b.type = 'button';
@@ -785,6 +1154,30 @@ function openGroupMenu(gid, x, y, trigger) {
       item(`Add selected (${sel.length})`, () => memberFlow(gid, sel, true)).disabled = !sel.length;
       item(`Remove selected (${sel.length})`, () => memberFlow(gid, sel, false)).disabled = !sel.length;
       item('Select members', () => selectMembers(gid)).disabled = !members.length;
+      const def = smartDefs[gid];
+      if (def) {
+        label(`Smart: ${def.rules.map(S.describeRule).join('; or ') || 'pins only'}`).title = 'A track is in when any rule matches, plus pins in, minus pins out.';
+        const waiting = previews.find((p) => p.id === gid);
+        if (waiting) {
+          item(`Apply waiting update (+${waiting.add.length} −${waiting.remove.length})`, () => updateSmart({ only: [gid], manual: true }));
+          item('Keep it as is (turn off Update by itself)', () => setAuto(gid, false));
+        } else item('Update now', () => updateSmart({ only: [gid], manual: true }));
+        item(`${def.auto ? '✓' : '   '} Update by itself`, () => setAuto(gid, !def.auto)).setAttribute('aria-label', `Update by itself: ${def.auto ? 'on' : 'off'}`);
+        const pins = def.pinnedIn.length + def.pinnedOut.length;
+        item(`Remove all pins (${pins})`, () => removePinsFlow(gid, [...def.pinnedIn, ...def.pinnedOut])).disabled = !pins;
+        item('Edit rules…', () => openRulesPanel(gid));
+        item('Make it a plain group', () => makePlain(gid));
+      } else {
+        label('Smart');
+        item('Make smart…', () => openRulesPanel(gid)).title = 'Let rules decide the members: category, subtype, folder, name, color or LUNA\'s label.';
+      }
+      const many = groupSel.size > 1 && groupSel.has(gid) ? [...groupSel] : [gid];
+      const these = many.length > 1 ? ` (${many.length} groups)` : '';
+      label('View in LUNA');
+      const hid = groupHidden(gid);
+      item(`${hid ? 'Show' : 'Hide'} group${these}`, () => toggleHide(gid)).title = 'Hide its tracks in LUNA, and its folders when they are members.';
+      item(`${focusedGroups().has(gid) ? 'End focus' : 'Focus'}${these}`, () => toggleFocus(gid)).title = 'Hide every track that isn\'t in the group (folders above its tracks stay).';
+      item('Show all tracks', () => showAllHidden()).disabled = hiddenKey(hiddenNow()) === '';
       label('Group');
       const order = session.groups.sorted.map((g) => g.id);
       const at = order.indexOf(gid);
@@ -817,6 +1210,16 @@ function openMoreMenu() {
         for (const row of Luna.folderTree(session).rows) if (row.isFolder) collapsed().add(row.id);
         render();
       }).disabled = !inGrid || !session;
+      item('Groups from folders…', openFoldersPanel).disabled = !inGrid || !session;
+      item('New smart group…', () => openRulesPanel()).disabled = !inGrid || !session;
+      const smartCount = Object.keys(smartDefs).filter((id) => session?.groups.byId(id)).length;
+      item(`Update smart groups now (${smartCount})`, () => updateSmart({ manual: true })).disabled = !session || !smartCount;
+      item(`${settings.showMoves ? '✓' : '   '} Show what moves`, () => {
+        settings.showMoves = !settings.showMoves;
+        saveSettings();
+        render();
+      }).setAttribute('aria-label', `Show what moves: ${settings.showMoves ? 'on' : 'off'}`);
+      item('Show all tracks', () => showAllHidden()).disabled = !session || hiddenKey(hiddenNow()) === '';
       if (inGrid) item('Settings…', () => showView('settings'));
       else item('Back to the grid', () => showView('grid'));
     },
@@ -834,7 +1237,11 @@ document.addEventListener('keydown', (e) => {
   // Escape is LUNA's unless something of ours is open.
   if (e.key !== 'Escape' || dialogOpen) return;
   if (!$('menu').hidden) closeMenu({ refocus: true });
+  else if (showWarn) toggleWarnings(false);
+  else if (groupSel.size) (groupSel = new Set()), render();
   else if (!$('newPanel').hidden && $('newPanel').contains(document.activeElement)) closeNewPanel();
+  else if (!$('foldersPanel').hidden && $('foldersPanel').contains(document.activeElement)) closeFoldersPanel();
+  else if (!$('rulesPanel').hidden && $('rulesPanel').contains(document.activeElement)) closeRulesPanel();
   else if (viewing('settings')) showView('grid');
   else return;
   e.preventDefault();
@@ -891,8 +1298,8 @@ async function changeLinks(gid, attributes) {
   }
 }
 
-async function switchGroup(gid, on) {
-  const r = await G.setGroupsOn(luna, session, [gid], on);
+async function switchGroup(gids, on) {
+  const r = await G.setGroupsOnText(luna, session, gids, on);
   if (!r.ok) {
     settings.groupSwitch = false;
     saveSettings();
@@ -916,12 +1323,167 @@ async function memberFlow(gid, ids, want) {
   const group = session.groups.byId(gid);
   if (!group) return;
   try {
+    if (smartDefs[gid]) return await pinFlow(group, ids, want);
     const plan = await G.setMembership(group, ids, want);
     const n = plan.add.length + plan.remove.length;
     say(n ? `${want ? 'Added' : 'Removed'} ${plural(n, 'member')} ${want ? 'to' : 'from'} ${group.name.value}.` : `Nothing to change in ${group.name.value}.`, n ? 'ok' : '');
   } catch (e) {
     say(`Couldn't change ${group.name.value}: ${e.message}`, 'err');
   }
+}
+
+// ---- Group header clicks: select members; Shift adds groups for changing several at once ----------
+
+let groupSel = new Set();
+
+function clickGroup(gid, e) {
+  closeMenu();
+  if (e.shiftKey) groupSel.has(gid) ? groupSel.delete(gid) : groupSel.add(gid);
+  else groupSel = new Set([gid]);
+  const ids = new Set();
+  for (const g of groupSel) for (const m of session.groups.byId(g)?.members.value ?? []) ids.add(String(m));
+  selectRows([...ids], gid);
+  if (groupSel.size > 1) say(`${plural(groupSel.size, 'group')} selected: a link or ON/OFF on any of them changes them all.`);
+}
+
+/** Select rows here and in LUNA, open the folders above them and scroll to the first. */
+function selectRows(ids, gid = null) {
+  const tree = cache.tree;
+  for (const id of ids) {
+    let p = tree?.row(id)?.parentId ?? null;
+    while (p) {
+      collapsed().delete(p);
+      p = tree.row(p)?.parentId ?? null;
+    }
+  }
+  selected = new Set(ids);
+  anchor = displayOrder.find((id) => selected.has(id)) ?? ids[0] ?? null;
+  pendingShow = { row: tree ? tree.rows.find((r) => selected.has(r.id))?.id ?? null : null, gid };
+  render();
+  pushedSelection = ids.slice().sort().join('|');
+  session.selectTimeline({ tracks: ids }).catch(() => undefined);
+}
+
+/** Switch one link on or off for several groups. Each group is its own undo step. */
+async function setLinkForGroups(gids, attr, on) {
+  let changed = 0;
+  const skipped = [];
+  for (const gid of gids) {
+    const group = session?.groups.byId(gid);
+    if (!group) continue;
+    const now = group.attributes.value ?? [];
+    const next = on ? G.ATTRS.filter((a) => a === attr || now.includes(a)) : now.filter((a) => a !== attr);
+    if (next.join() === now.join()) continue;
+    if (!next.length) {
+      skipped.push(group.name.value);
+      continue;
+    }
+    try {
+      await G.setGroupLinks(luna, session, group, next, { allowRecreate: settings.allowRecreate });
+      changed++;
+    } catch (e) {
+      say(`Couldn't change ${group.name.value}: ${e.message}`, 'err');
+      return render();
+    }
+  }
+  say(`${G.ATTR_LABEL[attr]} ${on ? 'on' : 'off'} for ${plural(changed, 'group')}${changed > 1 ? ` (${changed} undo steps)` : ''}.${skipped.length ? ` Left ${M.list(skipped)} alone: a group needs a link.` : ''}`, skipped.length ? 'warn' : 'ok');
+  render();
+}
+
+// ---- Hide and focus (LUNA's main hidden_tracks list, works in LUNA 2026-12-08) ---------------------
+// Not undo steps (LUNA's own hide isn't either). The header's eye and focus buttons are toggles;
+// with several groups selected they act on all of them.
+
+let hiddenLive = null; // LUNA's hidden list: read on bind and on focus, then followed by its pushes
+let focusState = null; // { gids, before, sent }: the list before a focus, and what the focus hid
+
+function hiddenNow() {
+  return new Set(hiddenLive ?? []);
+}
+
+/** Read LUNA's hidden list again; repaint when it changed. */
+async function refreshHidden() {
+  if (!session) return;
+  const s0 = session;
+  const { list } = await G.readHidden(luna, session).catch(() => ({ list: null }));
+  if (s0 !== session || !list) return;
+  setHidden(list);
+}
+function setHidden(list) {
+  const changed = hiddenKey(new Set(list)) !== hiddenKey(hiddenNow());
+  hiddenLive = list;
+  if (changed) render();
+}
+const hiddenKey = (set) => [...set].filter((u) => !/^0+$/.test(u)).sort().join('|');
+
+/** Every channel a group hides is hidden (and it has some). */
+function groupHidden(gid, hidden = hiddenNow()) {
+  const t = G.hideTargets(session, gid);
+  return t.length > 0 && t.every((u) => hidden.has(u));
+}
+
+/** The groups in focus: until it's ended here, or something it hid is shown again. */
+function focusedGroups(hidden = hiddenNow()) {
+  if (focusState && !focusState.sent.every((u) => hidden.has(u))) focusState = null;
+  return new Set(focusState?.gids ?? []);
+}
+
+async function writeHiddenList(next) {
+  const r = await G.writeHidden(luna, session, [...next]);
+  if (!r.ok) {
+    say(`Couldn't change LUNA's hidden tracks: ${r.error}.`, 'err');
+    return false;
+  }
+  hiddenLive = G.parseHidden(r.after) ?? r.sent;
+  return true;
+}
+
+const viewTargets = (gid) => (groupSel.size > 1 && groupSel.has(gid) ? [...groupSel] : [gid]);
+const groupNames = (gids) => M.list(gids.map((g) => session.groups.byId(g)?.name.value ?? g));
+
+/** Eye button: hide the group's tracks (folder rows too when members), or show them again. */
+async function toggleHide(gid) {
+  if (!session) return;
+  const gids = viewTargets(gid);
+  const { list } = await G.readHidden(luna, session);
+  if (list === null) return say("LUNA's hidden-track list has a shape this doesn't know, so nothing changed.", 'err');
+  const hidden = new Set(list);
+  const show = groupHidden(gid, hidden);
+  const targets = gids.flatMap((g) => G.hideTargets(session, g));
+  for (const u of targets) show ? hidden.delete(u) : hidden.add(u);
+  if (await writeHiddenList(hidden)) say(`${show ? 'Showing' : 'Hid'} ${groupNames(gids)} in LUNA.`, 'ok');
+  render();
+}
+
+/** Focus button: hide everything but the group (folders above its tracks stay); again to undo. */
+async function toggleFocus(gid) {
+  if (!session) return;
+  const gids = viewTargets(gid);
+  const { list } = await G.readHidden(luna, session);
+  if (list === null) return say("LUNA's hidden-track list has a shape this doesn't know, so nothing changed.", 'err');
+  const focused = focusedGroups(new Set(list));
+  if (focused.has(gid)) {
+    const before = focusState.before;
+    focusState = null;
+    if (await writeHiddenList(before)) say('Focus off: tracks shown as before.', 'ok');
+    return render();
+  }
+  const before = focusState?.before ?? list;
+  const sets = gids.map((g) => new Set(G.focusTargets(session, g, cache.tree)));
+  const next = [...sets[0]].filter((id) => sets.every((s) => s.has(id)));
+  if (await writeHiddenList(next)) {
+    focusState = { gids, before, sent: next.filter((u) => !/^0+$/.test(u)) };
+    say(`Focus on ${groupNames(gids)} in LUNA.`, 'ok');
+  }
+  render();
+}
+
+/** Show every hidden track (••• menu and group menu). */
+async function showAllHidden() {
+  if (!session) return;
+  focusState = null;
+  if (await writeHiddenList([])) say('All tracks shown in LUNA.', 'ok');
+  render();
 }
 
 async function selectMembers(gid) {
@@ -949,10 +1511,628 @@ async function deleteFlow(gid) {
     await group.delete();
     await G.setColor(session, gid, null).catch(() => undefined);
     delete colors[gid];
+
     say(`Deleted ${name}.`, 'ok');
   } catch (e) {
     say(`Couldn't delete: ${e.message}`, 'err');
   }
+}
+
+// ---- Smart groups (spec 7) ------------------------------------------------------------------------------
+// Definitions live in session storage (smart.js). The page updates auto groups 3 s after what their
+// rules read stops changing (names, folders, colors, categories), right after Auto Sort runs, and on
+// Update now; never during playback (held until it stops). A definition's first automatic change
+// is shown as a preview to apply or turn off.
+
+let smartDefs = {}; // { groupUid: definition }
+let smartKey = null; // S.factsKey of the last render
+let smartTimer = null;
+let smartBusy = false;
+let smartAgain = false;
+let heldForPlayback = false;
+let previews = []; // plans waiting for the user's OK (first automatic update)
+
+const smartFacts = (tree) => F.allFacts(session, { tree, autoSort });
+
+/** 'in' | 'out' | 'mixed' | null: the pins on a row (a folder: on anything inside, or itself). */
+function pinState(def, r, tree) {
+  if (!r.isFolder) return S.pinOf(def, r.id);
+  const kinds = new Set([r.id, ...G.folderLeaves(tree, r.id)].map((id) => S.pinOf(def, id)).filter(Boolean));
+  return kinds.size === 0 ? null : kinds.size === 1 ? [...kinds][0] : 'mixed';
+}
+
+/** Called on every render: poke the quiet timer when what the rules read has changed. */
+function smartFactsChanged(tree, facts) {
+  if (!smartTimer || !Object.values(smartDefs).some((d) => d.auto)) return;
+  const key = S.factsKey(tree, facts);
+  if (key === smartKey) return;
+  // The first render after opening counts as a change too: catch up with edits made while closed.
+  smartKey = key;
+  smartTimer.poke();
+}
+
+function bindSmartUpdates() {
+  smartTimer = F.createQuietTimer(() => updateSmart(), { isPlaying: () => session?.transport.playing.value === true });
+  const timer = smartTimer;
+  keep(() => {
+    timer.cancel();
+    if (smartTimer === timer) smartTimer = null;
+  });
+  keep(
+    session.transport.playing.onChange(() => {
+      if (session.transport.playing.value === true) return;
+      timer.stopped();
+      if (heldForPlayback) {
+        heldForPlayback = false;
+        updateSmart();
+      }
+    }),
+  );
+}
+
+/**
+ * Bring smart groups in line with their rules. Automatic: groups that update by themselves;
+ * confirmed ones are applied, new ones previewed. Manual (Update now, or Apply on a preview):
+ * every group asked for, and they count as confirmed.
+ */
+async function updateSmart({ only = null, manual = false } = {}) {
+  if (!session) return;
+  if (smartBusy) {
+    smartAgain = true;
+    return;
+  }
+  if (session.transport.playing.value === true) {
+    heldForPlayback = true;
+    if (manual) say('Smart groups update when playback stops.', 'warn');
+    return;
+  }
+  smartBusy = true;
+  const s = session;
+  try {
+    const tree = Luna.folderTree(session);
+    const plans = S.planUpdates(session, smartDefs, { tree, facts: smartFacts(tree), only, auto: !manual });
+    const { apply, preview } = manual ? { apply: plans, preview: [] } : S.splitForPreview(plans);
+    previews = only ? previews.filter((p) => !only.includes(p.id)).concat(preview) : preview;
+    renderSmartBar();
+    if (manual) {
+      const ids = only ?? Object.keys(smartDefs);
+      await S.confirmDefs(session, smartDefs, ids);
+      for (const id of ids) if (smartDefs[id]) smartDefs[id].confirmed = true;
+    }
+    if (!apply.length) {
+      if (manual) say(only ? 'Nothing to change: the group already matches its rules.' : 'Nothing to change: every smart group matches its rules.');
+      return;
+    }
+    const r = await S.applyPlans(luna, session, apply);
+    if (s !== session) return;
+    if (r.playing) {
+      heldForPlayback = true;
+      return;
+    }
+    const add = apply.reduce((n, p) => n + p.add.length, 0);
+    const rem = apply.reduce((n, p) => n + p.remove.length, 0);
+    const names = apply.map((p) => p.name).join(', ');
+    say(`Updated ${names}: ${add} in, ${rem} out. One undo step ("${S.UPDATE_NAME}").`, 'ok');
+  } catch (e) {
+    say(`Couldn't update smart groups: ${e.message}`, 'err');
+  } finally {
+    smartBusy = false;
+    render();
+    if (smartAgain) {
+      smartAgain = false;
+      smartTimer?.poke();
+    }
+  }
+}
+
+/** Previews waiting for the user show on the group's header and in its menu; this only tells. */
+let previewsTold = '';
+function renderSmartBar() {
+  const live = previews.filter((p) => session?.groups.byId(p.id));
+  const key = live.map((p) => `${p.id}:${p.add.join()}:${p.remove.join()}`).join('|');
+  if (key && key !== previewsTold) say(`${M.list(live.map((p) => p.name))}: first update waiting (${live.map(S.describePlan).join('; ')}). Click the group's name to apply it.`, 'warn');
+  previewsTold = key;
+  render();
+}
+
+async function saveSmart(gid, def) {
+  smartDefs[gid] = await S.saveDef(session, gid, def);
+  return smartDefs[gid];
+}
+
+async function setAuto(gid, auto) {
+  const def = smartDefs[gid];
+  if (!def) return;
+  try {
+    await saveSmart(gid, { ...def, auto });
+    previews = previews.filter((p) => p.id !== gid);
+    renderSmartBar();
+    const name = session.groups.byId(gid)?.name.value ?? 'The group';
+    say(auto ? `${name} updates by itself again.` : `${name} now updates only on Update now.`, 'ok');
+    if (auto) smartTimer?.poke();
+  } catch (e) {
+    say(`Couldn't save: ${e.message}`, 'err');
+  }
+  render();
+}
+
+async function makePlain(gid) {
+  const name = session.groups.byId(gid)?.name.value ?? 'The group';
+  try {
+    await S.removeDef(session, gid);
+    delete smartDefs[gid];
+    previews = previews.filter((p) => p.id !== gid);
+    renderSmartBar();
+    say(`${name} is a plain group now. Its members stay as they are.`, 'ok');
+  } catch (e) {
+    say(`Couldn't change ${name}: ${e.message}`, 'err');
+  }
+  render();
+}
+
+/** A click (or paint, or Add/Remove selected) on a smart group pins instead of fighting the rules. */
+async function pinFlow(group, ids, want) {
+  const tree = Luna.folderTree(session);
+  const r = await S.setPinned(luna, session, group, smartDefs[group.id], ids, want, { tree, facts: smartFacts(tree) });
+  smartDefs[group.id] = r.def;
+  const n = r.plan.add.length + r.plan.remove.length;
+  const what = `Pinned ${plural(new Set(ids).size, 'row')} ${want ? 'into' : 'out of'} ${group.name.value}`;
+  say(n ? `${what}: ${n} changed. Right-click a pinned cell to remove the pin.` : `${what}. Right-click a pinned cell to remove the pin.`, 'ok');
+}
+
+async function removePinsFlow(gid, ids) {
+  const group = session.groups.byId(gid);
+  if (!group || !smartDefs[gid]) return;
+  try {
+    const tree = Luna.folderTree(session);
+    const r = await S.removePins(luna, session, group, smartDefs[gid], ids, { tree, facts: smartFacts(tree) });
+    smartDefs[gid] = r.def;
+    const n = r.plan.add.length + r.plan.remove.length;
+    say(`Removed the pin${ids.length === 1 ? '' : 's'}: the rules decide again${n ? ` (${n} changed)` : ''}.`, 'ok');
+  } catch (e) {
+    say(`Couldn't remove the pin: ${e.message}`, 'err');
+  }
+  render();
+}
+
+/** Right-click on a smart group's cell. */
+function openCellMenu(gid, r, x, y) {
+  const group = session?.groups.byId(gid);
+  const def = smartDefs[gid];
+  if (!group || !def) return;
+  const ids = r.isFolder && cache.tree ? [r.id, ...G.folderLeaves(cache.tree, r.id)] : [r.id];
+  const pinned = ids.filter((id) => S.pinOf(def, id));
+  openMenu({
+    x,
+    y,
+    trigger: null,
+    label: `${group.name.value} and ${r.name}`,
+    build: (m, item, label) => {
+      label(`${group.name.value} · ${r.name}`, 'title');
+      item(pinned.length > 1 ? `Remove pins (${pinned.length})` : 'Remove pin', () => removePinsFlow(gid, pinned)).disabled = !pinned.length;
+      item('Update now', () => updateSmart({ only: [gid], manual: true }));
+    },
+  });
+}
+
+// ---- Smart group rule editor (spec 7.1) and templates (spec 7.3) ---------------------------------------
+// One panel for a new smart group, for making a plain group smart and for editing rules. Rules are
+// edited as plain objects in `editor.rules` and checked live against the session (the preview).
+
+let editor = null; // { gid, rules: [rule], tplName }
+
+function openRulesPanel(gid = null) {
+  if (!session) return;
+  $('newPanel').hidden = true;
+  $('foldersPanel').hidden = true;
+  const group = gid ? session.groups.byId(gid) : null;
+  const def = gid ? smartDefs[gid] : null;
+  editor = { gid, rules: def ? def.rules.map((r) => structuredClone(r)) : [{}], tplName: null };
+  $('rulesHeading').textContent = group ? `${def ? 'Smart group rules' : 'Make smart'}: ${group.name.value}` : 'New smart group';
+  $('ruleNameRow').hidden = !!group;
+  $('ruleLinksRow').hidden = !!group;
+  if (!group) {
+    $('ruleName').value = '';
+    fillLinkToggle($('ruleLinks'), settings.defaultLinks);
+  }
+  $('ruleAuto').checked = def ? def.auto : true;
+  fillTemplateChips();
+  fillRuleList();
+  $('rulesPanel').hidden = false;
+  (group ? $('tplChips').querySelector('button') : $('ruleName'))?.focus();
+}
+
+function closeRulesPanel() {
+  $('rulesPanel').hidden = true;
+  editor = null;
+  $('more').focus();
+}
+
+function chipButton(text, pressed, onToggle, { title = '', cls = '' } = {}) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = text;
+  if (cls) b.className = cls;
+  if (title) b.title = title;
+  if (pressed !== null) b.setAttribute('aria-pressed', String(pressed));
+  b.onclick = () => onToggle(b);
+  return b;
+}
+
+function fillTemplateChips() {
+  const box = $('tplChips');
+  box.replaceChildren();
+  const use = (t) => {
+    editor.rules = t.rules.map((r) => structuredClone(r));
+    if (!editor.gid && (!$('ruleName').value.trim() || $('ruleName').value === editor.tplName)) $('ruleName').value = t.name;
+    editor.tplName = t.name;
+    fillRuleList();
+  };
+  for (const t of S.TEMPLATES) box.appendChild(chipButton(t.name, null, () => use(t), { title: t.rules.map(S.describeRule).join('; or ') }));
+  for (const t of settings.templates) {
+    const wrap = document.createElement('span');
+    wrap.className = 'tpl';
+    wrap.appendChild(chipButton(t.name, null, () => use(t), { title: `Your template: ${t.rules.map(S.describeRule).join('; or ')}` }));
+    const x = chipButton('×', null, async () => {
+      const ok = await ask(`Delete the template ${t.name}?`, { text: 'Groups made from it stay as they are.', ok: 'Delete' });
+      if (!ok) return;
+      settings.templates = settings.templates.filter((u) => u !== t);
+      saveSettings();
+      fillTemplateChips();
+    });
+    x.setAttribute('aria-label', `Delete template ${t.name}`);
+    x.title = 'Delete this template';
+    wrap.appendChild(x);
+    box.appendChild(wrap);
+  }
+}
+
+/** The rule boxes. Rebuilt on add/remove/template; condition edits only refresh the preview. */
+function fillRuleList() {
+  const box = $('ruleList');
+  box.replaceChildren();
+  const tree = Luna.folderTree(session);
+  const ch = S.choices(session, { tree, facts: smartFacts(tree) });
+  editor.rules.forEach((rule, i) => {
+    if (i) {
+      const or = document.createElement('div');
+      or.className = 'ror';
+      or.textContent = 'or';
+      box.appendChild(or);
+    }
+    box.appendChild(ruleBox(rule, i, ch, tree));
+  });
+  updateRulePreview();
+}
+
+function ruleBox(rule, i, ch, tree) {
+  const el = document.createElement('div');
+  el.className = 'rule';
+  el.setAttribute('role', 'group');
+  el.setAttribute('aria-label', `Rule ${i + 1}`);
+  const head = document.createElement('div');
+  head.className = 'rhead';
+  head.textContent = editor.rules.length > 1 ? `Rule ${i + 1}: every condition set must hold` : 'Every condition set must hold';
+  if (editor.rules.length > 1) {
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'tbtn';
+    rm.textContent = 'Remove';
+    rm.onclick = () => {
+      editor.rules.splice(i, 1);
+      fillRuleList();
+    };
+    head.appendChild(rm);
+  }
+  el.appendChild(head);
+  const row = (labelText, control) => {
+    const r = document.createElement('div');
+    r.className = 'frow';
+    const l = document.createElement('span');
+    l.textContent = labelText;
+    r.append(l, control);
+    el.appendChild(r);
+  };
+  const listToggle = (key, items, label) => {
+    const box = document.createElement('div');
+    box.className = 'chips';
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', label);
+    for (const it of items) {
+      const on = (rule[key] ?? []).some((v) => v.toLowerCase() === String(it.id).toLowerCase());
+      box.appendChild(
+        chipButton(it.label ?? it.id, on, (b) => {
+          const now = b.getAttribute('aria-pressed') !== 'true';
+          b.setAttribute('aria-pressed', String(now));
+          const cur = (rule[key] ?? []).filter((v) => v.toLowerCase() !== String(it.id).toLowerCase());
+          if (now) cur.push(key === 'category' ? it.id.toLowerCase() : it.id);
+          if (cur.length) rule[key] = cur;
+          else delete rule[key];
+          updateRulePreview();
+        }, { title: `${plural(it.count, 'track')} in this session`, cls: it.count ? '' : 'unused' }),
+      );
+    }
+    return box;
+  };
+  row('Category', listToggle('category', ch.categories, 'Category'));
+  row('Subtype', listToggle('subtype', ch.subtypes, 'Subtype'));
+
+  const fp = document.createElement('div');
+  fp.className = 'folderpick';
+  const sel = document.createElement('select');
+  sel.className = 'field';
+  sel.setAttribute('aria-label', 'Folder');
+  const any = document.createElement('option');
+  any.value = '';
+  any.textContent = 'Any folder';
+  sel.appendChild(any);
+  const current = rule.folder ? S.resolveFolder(tree, rule.folder) : null;
+  for (const f of ch.folders) {
+    const o = document.createElement('option');
+    o.value = f.id;
+    o.textContent = f.path;
+    sel.appendChild(o);
+  }
+  if (rule.folder && !current) {
+    const o = document.createElement('option');
+    o.value = '__missing';
+    o.textContent = `${rule.folder.path} (not in this session)`;
+    sel.appendChild(o);
+  }
+  sel.value = current ?? (rule.folder ? '__missing' : '');
+  const belowLab = document.createElement('label');
+  const below = document.createElement('input');
+  below.type = 'checkbox';
+  below.checked = rule.folder?.below === true;
+  below.disabled = !rule.folder;
+  belowLab.append(below, document.createTextNode(' and its subfolders'));
+  const setFolder = () => {
+    if (!sel.value) delete rule.folder;
+    else if (sel.value !== '__missing') rule.folder = S.folderRule(tree, sel.value, below.checked).folder;
+    else if (rule.folder) rule.folder.below = below.checked;
+    below.disabled = !rule.folder;
+    updateRulePreview();
+  };
+  sel.onchange = setFolder;
+  below.onchange = setFolder;
+  fp.append(sel, belowLab);
+  row('Folder', fp);
+
+  const name = document.createElement('input');
+  name.className = 'field';
+  name.type = 'text';
+  name.spellcheck = false;
+  name.placeholder = 'e.g. bgv, harm, oohs';
+  name.setAttribute('aria-label', 'Name has any of these words (comma between)');
+  name.title = 'Matches at the start of a word: "bgv" finds "BGV 1" and "Lead BGVs". Commas between words; any one is enough.';
+  name.value = (rule.nameHas ?? []).join(', ');
+  name.oninput = () => {
+    const w = S.parseWords(name.value);
+    if (w.length) rule.nameHas = w;
+    else delete rule.nameHas;
+    updateRulePreview();
+  };
+  row('Name has', name);
+
+  const colors = document.createElement('div');
+  colors.className = 'chips';
+  colors.setAttribute('role', 'group');
+  colors.setAttribute('aria-label', 'Track color');
+  if (!ch.colors.length) colors.textContent = 'No track colors in this session.';
+  for (const c of ch.colors) {
+    const b = chipButton('', rule.color === c.color, () => {
+      if (rule.color === c.color) delete rule.color;
+      else rule.color = c.color;
+      for (const x of colors.querySelectorAll('button')) x.setAttribute('aria-pressed', String(Number(x.dataset.c) === rule.color));
+      updateRulePreview();
+    }, { title: `${F.hex(c.color)}: ${plural(c.count, 'track')}`, cls: 'sw' });
+    b.dataset.c = String(c.color);
+    b.style.background = F.hex(c.color);
+    b.setAttribute('aria-label', `Color ${F.hex(c.color)}, ${plural(c.count, 'track')}`);
+    colors.appendChild(b);
+  }
+  row('Color', colors);
+
+  if (ch.labels.length || rule.lunaLabel) {
+    const labels = [...ch.labels];
+    for (const l of rule.lunaLabel ?? []) if (!labels.some((x) => x.id === l)) labels.push({ id: l, count: 0 });
+    row("LUNA's label", listToggle('lunaLabel', labels, "LUNA's label"));
+  }
+  return el;
+}
+
+/** The rules as they'd be saved: conditions only, empty rules dropped. */
+const editorRules = () => editor.rules.map(S.normalizeRule).filter((r) => Object.keys(r).length);
+
+function updateRulePreview() {
+  if (!editor || !session) return;
+  const out = $('rulePreview');
+  const rules = editorRules();
+  const def = { ...(smartDefs[editor.gid] ?? {}), rules };
+  const tree = Luna.folderTree(session);
+  const p = S.previewDef(session, editor.gid, def, { tree, facts: smartFacts(tree) });
+  const name = (id) => tree.row(id)?.channel.name.value ?? id;
+  const list = (ids) => (ids.length > 8 ? `${ids.slice(0, 8).map(name).join(', ')} and ${ids.length - 8} more` : ids.map(name).join(', '));
+  out.replaceChildren();
+  const line = document.createElement('span');
+  if (!rules.length) line.textContent = 'Pick at least one condition.';
+  else if (editor.gid) line.textContent = `${plural(p.members.length, 'member')}. ${S.describePlan(p)}.`;
+  else line.textContent = `${plural(p.members.length, 'member')}.`;
+  out.appendChild(line);
+  const detail = (text) => {
+    const d = document.createElement('span');
+    d.className = 'detail';
+    d.textContent = text;
+    out.appendChild(d);
+  };
+  if (editor.gid) {
+    if (p.add.length) detail(`In: ${list(p.add)}`);
+    if (p.remove.length) detail(`Out: ${list(p.remove)}`);
+  } else if (p.members.length) detail(list(p.members));
+  $('ruleSave').disabled = !rules.length;
+  $('ruleTemplate').disabled = !rules.length;
+}
+
+async function saveRulesFlow() {
+  const rules = editorRules();
+  if (!rules.length) return;
+  const auto = $('ruleAuto').checked;
+  $('ruleSave').disabled = true;
+  try {
+    const tree = Luna.folderTree(session);
+    if (editor.gid) {
+      const group = session.groups.byId(editor.gid);
+      if (!group) throw new Error('The group is gone.');
+      const r = await S.saveRules(luna, session, group, { rules, auto }, { tree, facts: smartFacts(tree) });
+      smartDefs[group.id] = r.def;
+      previews = previews.filter((p) => p.id !== group.id);
+      renderSmartBar();
+      const n = r.plan.add.length + r.plan.remove.length;
+      say(`${group.name.value} is smart: ${r.plan.add.length} in, ${r.plan.remove.length} out${n ? ' (one undo step)' : ''}.`, 'ok');
+    } else {
+      const r = await S.createSmartGroup(luna, session, { name: $('ruleName').value, attributes: linksIn($('ruleLinks')), def: { rules, auto } }, { tree, facts: smartFacts(tree) });
+      smartDefs[r.id] = r.def;
+      say(`Made the smart group ${r.name} with ${plural(r.members.length, 'member')}. One undo step ("${S.NEW_NAME}").`, 'ok');
+    }
+    closeRulesPanel();
+  } catch (e) {
+    say(e.message.startsWith('Saved.') ? e.message : `Couldn't save: ${e.message}`, e.message.startsWith('Saved.') ? 'warn' : 'err');
+    if (e.message.startsWith('Saved.')) {
+      smartDefs = await S.loadDefs(session).catch(() => smartDefs);
+      closeRulesPanel();
+    }
+  } finally {
+    $('ruleSave').disabled = false;
+  }
+  render();
+}
+
+async function saveTemplateFlow() {
+  const rules = editorRules();
+  if (!rules.length) return;
+  const suggest = editor.gid ? session.groups.byId(editor.gid)?.name.value : $('ruleName').value.trim() || editor.tplName || '';
+  const name = await ask('Save as template', { text: 'Templates are kept in your LUNA preferences and work in every session. Folder conditions find the folder by its path there.', input: suggest ?? '', ok: 'Save' });
+  if (name === null || !name.trim()) return;
+  try {
+    const exists = settings.templates.some((t) => t.name.toLowerCase() === name.trim().toLowerCase());
+    settings.templates = S.addTemplate(settings.templates, name, rules);
+    saveSettings();
+    fillTemplateChips();
+    say(`${exists ? 'Replaced' : 'Saved'} the template ${name.trim()}.`, 'ok');
+  } catch (e) {
+    say(e.message, 'warn');
+  }
+}
+
+// ---- Groups from folders (spec 6) ---------------------------------------------------------------------
+
+let folderPicks = new Map(); // folder id -> { pick, below }
+
+function openFoldersPanel() {
+  if (!session) return;
+  $('newPanel').hidden = true;
+  $('rulesPanel').hidden = true;
+  folderPicks = new Map();
+  fillLinkToggle($('folderLinks'), settings.defaultLinks);
+  $('keepInSync').checked = settings.keepInSync;
+  fillFolderList();
+  $('foldersPanel').hidden = false;
+  $('folderList').querySelector('input')?.focus();
+}
+
+function closeFoldersPanel() {
+  $('foldersPanel').hidden = true;
+  $('more').focus();
+}
+
+function fillFolderList() {
+  for (const b of $('folderNames').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === settings.folderNames));
+  const choices = S.folderChoices(session, { nameStyle: settings.folderNames });
+  const box = $('folderList');
+  box.replaceChildren();
+  if (!choices.length) {
+    const d = document.createElement('div');
+    d.className = 'fl detail';
+    d.textContent = 'This session has no folders.';
+    box.appendChild(d);
+  }
+  for (const c of choices) {
+    if (!folderPicks.has(c.id)) folderPicks.set(c.id, { pick: c.pick, below: false });
+    const st = folderPicks.get(c.id);
+    const row = document.createElement('div');
+    row.className = 'fl';
+    row.style.paddingLeft = `${c.depth * 16}px`;
+    const lab = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = st.pick;
+    cb.onchange = () => {
+      st.pick = cb.checked;
+      countPicks();
+    };
+    const nm = document.createElement('span');
+    nm.className = 'fname';
+    nm.textContent = c.name;
+    lab.append(cb, nm);
+    const det = document.createElement('span');
+    det.className = 'fdet';
+    const n = st.below ? c.below : c.direct;
+    det.textContent = `${plural(n, 'track')} · ${c.existing ? `adds to ${c.groupName}` : `new group ${c.groupName}`}`;
+    row.append(lab, det);
+    if (c.below > c.direct) {
+      const sub = document.createElement('label');
+      sub.className = 'fsub';
+      const sb = document.createElement('input');
+      sb.type = 'checkbox';
+      sb.checked = st.below;
+      sb.onchange = () => {
+        st.below = sb.checked;
+        fillFolderList();
+      };
+      sub.append(sb, document.createTextNode(` subfolders (${c.below})`));
+      sub.title = 'Also take in the tracks in its subfolders';
+      row.appendChild(sub);
+    }
+    box.appendChild(row);
+  }
+  countPicks();
+}
+
+function countPicks() {
+  const n = [...folderPicks.values()].filter((p) => p.pick).length;
+  $('foldersWho').textContent = n ? plural(n, 'folder') : 'No folders picked';
+  $('foldersMake').disabled = !n;
+}
+
+async function makeFromFolders() {
+  const picks = [...folderPicks].filter(([, p]) => p.pick).map(([id, p]) => ({ id, below: p.below }));
+  if (!picks.length) return;
+  $('foldersMake').disabled = true;
+  try {
+    const r = await S.makeGroupsFromFolders(luna, session, picks, {
+      attributes: linksIn($('folderLinks')),
+      nameStyle: settings.folderNames,
+      keepInSync: $('keepInSync').checked,
+    });
+    smartDefs = await S.loadDefs(session);
+    closeFoldersPanel();
+    const made = r.made.filter((m) => !m.existed);
+    const filled = r.made.filter((m) => m.existed);
+    const parts = [];
+    if (made.length) parts.push(`Made ${made.map((m) => m.name).join(', ')}`);
+    const grew = filled.filter((m) => m.added.length);
+    const same = filled.filter((m) => !m.added.length);
+    if (grew.length) parts.push(`added to ${grew.map((m) => `${m.name} (${m.added.length})`).join(', ')}`);
+    if (same.length) parts.push(`${same.map((m) => m.name).join(', ')} already had ${same.length === 1 ? 'its' : 'their'} tracks`);
+    if ($('keepInSync').checked && r.made.length) parts.push('kept in sync with their folders');
+    if (r.skipped.length) parts.push(`skipped ${plural(r.skipped.length, 'folder')} (${r.skipped.map((x) => x.reason).join('; ')})`);
+    say(`${parts.join('; ')}. One undo step ("${S.FROM_FOLDERS_NAME}").`, r.skipped.length ? 'warn' : 'ok');
+  } catch (e) {
+    say(`Couldn't make the groups: ${e.message}`, 'err');
+  } finally {
+    $('foldersMake').disabled = false;
+  }
+  render();
 }
 
 // ---- Settings tab and troubleshooting -----------------------------------------------------------------
@@ -1033,6 +2213,22 @@ function bindTroubleshooting() {
       const g = session.groups.byId($('check2Group').value);
       return { ...(await G.describeOnOff(luna, session, g)), note: 'Paste this back. Nothing was changed.' };
     });
+  $('recordHide').onclick = () =>
+    troubleshoot('Watch LUNA hide a track', async () => {
+      const ctxProps = async () => {
+        const out = {};
+        for (const ctx of ['main', 'editor']) {
+          const dump = await luna.raw.get(`/sessions/${session.uid}/contexts/${ctx}`, { properties: true, children: false, commands: false }).catch(() => null);
+          const props = dump?.properties ?? dump ?? {};
+          out[ctx] = Object.fromEntries(Object.entries(props).filter(([k]) => /hid|show|visib/i.test(k)).map(([k, v]) => [k, v && typeof v === 'object' && 'value' in v ? v.value : v]));
+        }
+        return out;
+      };
+      const before = await ctxProps();
+      out('Watch LUNA hide a track', 'Recording for 10 s: hide a track in LUNA now, then show it again…');
+      const r = await G.recordChanges(luna, session, 10000);
+      return { before, after: await ctxProps(), ...r, note: 'Paste this back. It shows which property LUNA changes when it hides a track.' };
+    });
   $('recordChanges').onclick = () =>
     troubleshoot('LUNA changes over 10 seconds', async () => {
       let left = 10;
@@ -1048,6 +2244,54 @@ function bindTroubleshooting() {
         clearInterval(tick);
       }
     });
+  // The hand-made line ladder: each step unlocks the next, for this session only.
+  const ladder = () => {
+    $('onoff2').disabled = onoffStep < 1;
+    $('onoff3').disabled = onoffStep < 2;
+    $('onoffUse').disabled = onoffStep < 3 && !settings.groupSwitch;
+    $('onoffUse').textContent = settings.groupSwitch ? 'Stop using header switches' : 'Use for header switches';
+  };
+  ladder();
+  const picked = () => session.groups.byId($('check2Group').value);
+  $('onoff1').onclick = () =>
+    troubleshoot('Step 1: does LUNA keep quotes in a hand-made line?', async () => {
+      const g = picked();
+      if (!g) return 'Pick a group (the list in check 2).';
+      const r = await G.checkRawFrame(luna, session, g);
+      onoffStep = r.ok ? Math.max(onoffStep, 1) : 0;
+      ladder();
+      return r;
+    });
+  $('onoff2').onclick = async () => {
+    const go = await ask('Rewrite the on/off list?', {
+      text: "This writes LUNA's list of groups that are on back unchanged, with a hand-made line. If LUNA can't read it, every group switches off and you'll need to switch them back on in LUNA (it isn't an undo step). Best tried on a copy of a session.",
+      ok: 'Write it',
+    });
+    if (!go) return;
+    troubleshoot('Step 2: rewrite the on/off list unchanged', async () => {
+      const r = await G.checkOnOffRewrite(luna, session);
+      onoffStep = r.ok ? Math.max(onoffStep, 2) : 0;
+      ladder();
+      return r;
+    });
+  };
+  $('onoff3').onclick = () =>
+    troubleshoot('Step 3: switch the picked group', async () => {
+      const g = picked();
+      if (!g) return 'Pick a group (the list in check 2).';
+      const r = await G.checkGroupSwitchText(luna, session, g);
+      onoffStep = r.ok ? Math.max(onoffStep, 3) : 0;
+      ladder();
+      render();
+      return r;
+    });
+  $('onoffUse').onclick = () => {
+    settings.groupSwitch = !settings.groupSwitch;
+    saveSettings();
+    ladder();
+    render();
+    say(settings.groupSwitch ? 'Header switches on: click ON/OFF in a group header to switch it in LUNA (not an undo step).' : 'Header switches off: ON/OFF is shown read-only again.', 'ok');
+  };
   $('listCommands').onclick = () =>
     troubleshoot('Commands LUNA offers (for switching groups)', async () => {
       const g = session.groups.byId($('check2Group').value);
@@ -1070,15 +2314,35 @@ function bindTroubleshooting() {
 
 // ---- Session wiring ---------------------------------------------------------------------------------
 
+let bindGen = 0;
+let follower = null;
+
 async function bindSession() {
+  const gen = ++bindGen;
   release();
+  onoffStep = 0;
   selected = new Set();
   anchor = null;
   focusGroup = null;
   autoSort = { status: 'none', tracks: {} };
+  moves = null;
+  movesKey = '';
+  warningsKey = null;
+  showWarn = false;
+  groupSel = new Set();
+  hiddenLive = null;
+  focusState = null;
+  pendingShow = null;
   colors = {};
+  smartDefs = {};
+  smartKey = null;
+  previews = [];
+  renderSmartBar();
   $('newPanel').hidden = true;
-  session = luna.sessions.current();
+  $('foldersPanel').hidden = true;
+  $('rulesPanel').hidden = true;
+  editor = null;
+  session = follower?.current() ?? luna.sessions.current();
   if (!session) {
     setStatus('no session open');
     say('');
@@ -1086,10 +2350,14 @@ async function bindSession() {
     return;
   }
   const bound = session;
+  const stale = () => gen !== bindGen || session !== bound;
   await session.ready();
   await session.buses.load();
   await session.groups.load();
-  if (session !== bound) return;
+  // Folders listed but not read yet have no folder mode, and their tracks would show at the top.
+  await session.buses.membersReady?.();
+  await session.tracks.membersReady?.();
+  if (stale()) return;
   statusText = session.name.value ?? session.uid;
   say('');
 
@@ -1105,7 +2373,18 @@ async function bindSession() {
   } catch {
     colors = {};
   }
-  if (session !== bound) return;
+  try {
+    smartDefs = await S.loadDefs(session);
+    if (Object.keys(smartDefs).length) S.pruneDefs(session, smartDefs).then((gone) => gone.forEach((id) => delete smartDefs[id])).catch(() => undefined);
+  } catch {
+    smartDefs = {};
+  }
+  if (stale()) return;
+  // A session still loading (a new mix from a template) is bound again once LUNA says it's loaded.
+  if (session.loaded?.value === false) {
+    keep(session.loaded.onChange(() => session.loaded.value === true && gen === bindGen && bindSession()));
+  }
+  bindSmartUpdates();
   render();
   renderSettings();
 
@@ -1124,6 +2403,8 @@ async function bindSession() {
   watchAll();
   keep(session.groups.onChange(() => {
     watchAll();
+    // A smart group that's gone keeps its definition until the session is next opened, so an
+    // undo (or a rename that remakes the group under the same uid) brings it back smart.
     render();
     if (!$('view-settings').hidden) renderSettings();
   }));
@@ -1138,8 +2419,16 @@ async function bindSession() {
   }));
   keep(session.context.selectionTracks.onChange(followLunaSelection));
   keep(G.groupsOnProp(session).onChange(render));
+  keep(G.watchHidden(luna, session, setHidden));
+  refreshHidden();
+  // What moves also depends on LUNA's selection grouping and suspended groups.
+  keep(session.context.selectionGrouping.onChange(render));
+  keep(session.context.property('groups_suspended').onChange(render));
   keep(F.watchAutoSort(session, async () => {
     autoSort = await F.readAutoSort(session).catch(() => autoSort);
+    // Auto Sort just ran: update smart groups now (spec 7.2), not after the quiet period.
+    smartTimer?.cancel();
+    updateSmart();
     render();
     if (!$('view-settings').hidden) renderSettings();
   }));
@@ -1148,9 +2437,33 @@ async function bindSession() {
 function bindControls() {
   $('newGroup').onclick = openNewPanel;
   $('more').onclick = openMoreMenu;
+  $('warnBtn').onclick = () => toggleWarnings();
   $('settingsDone').onclick = () => showView('grid');
   $('newCancel').onclick = closeNewPanel;
   $('newCreate').onclick = createFromPanel;
+  $('foldersCancel').onclick = closeFoldersPanel;
+  $('ruleCancel').onclick = closeRulesPanel;
+  $('ruleSave').onclick = saveRulesFlow;
+  $('ruleTemplate').onclick = saveTemplateFlow;
+  $('ruleAdd').onclick = () => {
+    editor?.rules.push({});
+    fillRuleList();
+  };
+  $('ruleName').onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing) saveRulesFlow();
+  };
+  $('foldersMake').onclick = makeFromFolders;
+  for (const b of $('folderNames').querySelectorAll('button')) {
+    b.onclick = () => {
+      settings.folderNames = b.dataset.v;
+      saveSettings();
+      fillFolderList();
+    };
+  }
+  $('keepInSync').onchange = () => {
+    settings.keepInSync = $('keepInSync').checked;
+    saveSettings();
+  };
   let composing = false;
   $('newName').addEventListener('compositionstart', () => (composing = true));
   $('newName').addEventListener('compositionend', () => (composing = false));
@@ -1158,6 +2471,10 @@ function bindControls() {
     if (e.key === 'Enter' && !composing && !e.isComposing) createFromPanel();
   };
   $('filter').oninput = render;
+  $('gridWrap').addEventListener('click', (e) => {
+    if (paint || e.target.closest('td.rowhead, td.cell, th.col, button, input, select, a')) return;
+    clearAll();
+  });
   $('troubleToggle').onclick = () => {
     const open = $('troubleToggle').getAttribute('aria-expanded') !== 'true';
     $('troubleToggle').setAttribute('aria-expanded', String(open));
@@ -1183,9 +2500,29 @@ async function connect() {
   await loadPreferences();
   bindSettingsControls();
   await luna.sessions.ready();
-  luna.sessions.focused.onChange(bindSession);
+  follower = G.followSession(luna, () => bindSession());
+  // LUNA doesn't always tell this page that another session came forward: ask when it's shown.
+  let lastCheck = 0;
+  const recheck = () => {
+    if (Date.now() - lastCheck < 2000) return;
+    lastCheck = Date.now();
+    follower.recheck();
+    refreshHidden();
+  };
+  window.addEventListener('focus', recheck);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && recheck());
+  document.addEventListener('pointerdown', recheck, { capture: true, passive: true });
+  // LUNA can drop this page's connection while it swaps sessions (Session Prep's New Mix). The SDK
+  // reconnects by itself; then ask which session is open and bind it again from scratch.
+  let dropped = false;
   luna.status.onChange(() => {
-    if (luna.status.value === 'disconnected') setStatus('reconnecting…');
+    if (luna.status.value === 'disconnected') {
+      dropped = true;
+      setStatus('reconnecting…');
+    } else if (luna.status.value === 'connected' && dropped) {
+      dropped = false;
+      follower.recheck().then(() => bindSession());
+    }
   });
   await bindSession();
 }

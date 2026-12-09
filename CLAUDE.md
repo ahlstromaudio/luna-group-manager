@@ -5,19 +5,76 @@ A LUNA Add On for building, checking and using mix groups. Separate from Auto So
 UA's LUNA Builder SDK (`@uaudio/luna-builder-sdk` 3.1.2 Update 2). Plan: `GROUP-MANAGER-SPEC.md`
 (section numbers below refer to it).
 
-Current version: **0.1.1** (2026-12-04): the ui-kit look. 0.1.0 (2026-12-03): milestones 1 and 2.
+Current version: **0.2.0** (2026-12-09): milestones 3, 4a and 4b, the backlog below. 0.1.1
+(2026-12-04): the ui-kit look. 0.1.0 (2026-12-03): milestones 1 and 2.
 - **Milestone 1 built.** Checks 1 to 4 run in LUNA on 2026-12-03 (answers below).
 - **Milestone 2 built** and first tried in LUNA. Rename fell back to recreate (as expected);
   the grid then kept the old name until an undo/redo. Fixed with `refreshGroup` (see SDK
   facts), not yet re-tried in LUNA.
 - **Rename and links work in place in LUNA** (check 2 re-run, 2026-12-03) now that the raw
   write goes to the property path. Undo step count not yet confirmed.
-- **Group on/off: read-only.** Headers show ON/OFF from `selection_groups`. Writing it broke
-  LUNA's groups both ways tried (see SDK facts), so the writers and check 4b are gone.
-  Troubleshooting > "List commands" dumps LUNA's commands to find its own switch.
+- **Group on/off works from the Add On** (2026-12-08) with a hand-made line (verify 4c): steps 1
+  to 3 passed in LUNA and the header switches work. Still opt-in: Troubleshooting > "Switch
+  groups with a hand-made line" > "Use for header switches" (`settings.groupSwitch`; header
+  ON/OFF becomes a button using `setGroupsOnText`). A plain SDK write still breaks LUNA's list
+  (see SDK facts).
 
-**Next:** milestone 3 (what moves and overlap warnings). Group on/off from the Add On is
-blocked by a LUNA bug (verify list 4b, check 5); report to UA.
+- **Milestone 3 built and tried in LUNA** (2026-12-04): what moves and overlap warnings
+  (`moves.js`). Off groups drop out of the moves line, Mix carries mute and solo (verify 5),
+  and a group holding a folder and its tracks moves each member once (verify 6).
+
+- **Milestone 4a built** (2026-12-08), mock only so far: the smart group engine (`smart.js`),
+  groups from folders with Keep in sync, pins, the updater and its preview bar. Not yet tried in
+  LUNA (verify 11).
+
+- **4a tried in LUNA** (2026-12-08): working, pins too.
+- **Milestone 4b built** (2026-12-08), mock only so far: the rule editor (••• > New smart
+  group, group menu > Make smart… / Edit rules…) with a live preview, built-in templates and
+  your own (`settings.templates`, in LUNA's preferences).
+
+**Next:** milestone 5 (strips: group trim, mute, solo) or backlog 8 (preset from template).
+Report the text-value bug (verify 4b, check 5) to UA.
+
+## Backlog (the user's notes, 2026-12-08; to talk through before building)
+
+Built 2026-12-08 (mock only), the user's answers in brackets:
+1. [Keep click = pin in/out] **Cmd-click** a smart group's cell removes the pin (folder: every pin
+   inside). The right-click cell menu stays.
+2. **Click a group header**: select its members here and in LUNA (`selectTimeline`), open the
+   folders above them, scroll to the first. The group menu is now right-click (Shift+F10 on the
+   name). LUNA's track list can't be scrolled from the SDK (only the timeline's time).
+3. Done: corner messages never widen the corner.
+4/5. **Shift-click headers** builds a group selection (`groupSel`, top stroke). A link button or
+   ON/OFF on any selected header applies to all of them: links one undo step per group (raw
+   sets can't share a transaction), on/off one write (`setGroupsOnText`, needs the opt-in).
+6/7. **Hide and Focus** (2026-12-08). The first version (group menu items, a plain list write)
+   **works in LUNA**. Now each group header has two toggles under the links: an eye (hide its
+   members, folder rows too when members; again to show them) and a focus target (hide every grid
+   channel except members, what's inside member folders and the folders above members; again to
+   put back the list from before the focus). With several groups selected they act on all. State:
+   `hiddenLive`, read with `G.readHidden` on bind and on window focus, then followed by
+   `G.watchHidden` (a raw subscribe on the session, filtered to `contexts/main/hidden_tracks`).
+   **The SDK's `session.context.property('hidden_tracks')` never changed in LUNA** (2026-12-08: no
+   lit buttons, Focus couldn't be ended, Show all stayed grayed out). Focus is page state
+   (`focusState`), kept until ended here or until something it hid is shown again. The group menu has the same two (Hide/Show, Focus/End focus) and Show all
+   tracks (also in •••). No confirmation, not undo steps (LUNA's own hide isn't either).
+   Recorder facts (Troubleshooting > "Watch LUNA hide a track"): LUNA pushes
+   `contexts/main/hidden_tracks` as a **real JSON list**, `"000…0"` (32 zeros) first, then one uid
+   per push; showing removes them and leaves the zeros. Never set, it reads as the text `"[]"`. The
+   editor context's copy stays `"[]"`. `G.writeHidden` sends a plain list (`luna.raw.set`) to main
+   only, built by `G.hiddenList` (LUNA's order and zeros kept), and reads it back.
+- **Stable grid** (2026-12-08, the user's ask): the name column is a fixed `--names` (260 px), and
+  the E/M/P/S badges beside track names are gone (they changed its width and didn't always match).
+  What moves still tints the row and says why in its tooltip; the corner line keeps the counts.
+- **Click on empty space** in the grid (corner, past the last column, below the rows) clears the
+  row and group selections and the warning tints, and LUNA's selection when kept in step
+  (`selectTimeline({ tracks: [] })`, untried in LUNA).
+- **Group colors from folders** (Settings, `settings.folderColors`, default on): a group with no
+  picked color takes the color of its folder (`S.folderColorFor`: a smart group with one folder
+  rule, else a folder named like the group, short or with parents).
+8. Build preset from template: every folder becomes a smart group with only a folder rule.
+   Presets tied to the session template, like Session Prep's; read which template Session
+   Prep used to pick the preset.
 
 ## First-time setup
 
@@ -49,12 +106,14 @@ A wait that returns true once started reads the result before the script finishe
 | --- | --- |
 | `manifest.json` | id `com.ahlstromaudio.group_manager`, `targets: ["window", "editor"]` (window default, 900 × 560, `min_width` 480), floating, `run_hidden: true`, `unload_on_close: false`, `show_with_session: false` |
 | `facts.js` | `GMFacts`, no DOM: category ids (Auto Sort's), `INSTRUMENT_MAP`, name and subtype rules, `folderPath`, the Auto Sort reader (`readAutoSort`, `watchAutoSort`), `channelFacts`/`allFacts`, `createQuietTimer` (for spec 3.2, not wired yet) |
+| `moves.js` | `GMMoves`, no DOM: `whatMoves` (LUNA's `affectedTracks` per link, else the same rule worked out locally), `describe` (the moves line), `overlaps` (shared links, folder + its contents, empty groups) |
+| `smart.js` | `GMSmart`, no DOM: smart group definitions (storage), rule matching, `wantedMembers`, plans and `applyPlans` (one transaction), pins, groups from folders (`folderChoices`, `makeGroupsFromFolders`), `factsKey` for the updater |
 | `groups.js` | `GMGroups`, no DOM: grid rows and columns, cell states, membership plans, create, rename/links (raw set, else recreate), reorder, group colors, raw dumps, checks 1 and 2 |
 | `main.js` | The window: Grid and Settings tabs, painting, header menu, dialogs, selection sync, troubleshooting |
 | `index.html` | Layout and styles: the LUNA look from UA's ui-kit (luna style, list window pattern), every value from `vendor/ua-ui-kit/list-window-tokens.css` |
 | `tests/helpers.js` | Sets the `Luna` global, loads the logic files, connects the mix fixture |
 | `tests/fixtures/mix.js` | Mix-template session: nested folders, 5 groups (an overlap on Mix, an empty one), LUNA labels on 3 tracks, Auto Sort data. `autoSort` option: `'schema1'` (default), `'categories'`, `'schema2'`, `null` |
-| `tests/facts.test.js`, `tests/groups.test.js` | 77 tests |
+| `tests/facts.test.js`, `tests/groups.test.js`, `tests/moves.test.js`, `tests/onoff.test.js`, `tests/smart.test.js`, `tests/session.test.js`, `tests/hide.test.js` | 130 tests |
 
 Classic `<script>` globals and a vendored `vendor/luna.global.js`, like Auto Sort.
 
@@ -101,6 +160,28 @@ LUNA's `collapsedFolders`.
   suggestion: the shared folder, else the first track's name. Names are made unique here.
 - Dialogs are drawn in the page: LUNA's web view can't be relied on for `prompt`/`confirm`.
 
+**What moves** (spec 5). The row it's about: the last row clicked, else the first selected.
+`whatMoves` asks `session.groups.affectedTracks(id, link)` for each of the four links (fact
+218: LUNA's answer already counts selection grouping, groups that are off and suspended), and
+explains it: the groups that carry each link (on, holding it, with that link), other selected
+tracks (selection grouping), groups holding it that are off. If LUNA refuses, `localAffected`
+applies the same rule. Shown as a line in the grid's corner (per link: count; groups and notes in its tooltip) and as
+a tint (`--moved-row`) and a tooltip line on every row that moves (no badges, so the name column keeps its width);
+moved rows get a left stroke. Asked again only when its inputs change (row, LUNA's selection,
+grouping, suspended, groups on, any group's links or members): a key in `currentMoves`, and a
+generation number drops stale answers. ••• > Show what moves (`settings.showMoves`). The mock
+doesn't model groups that are off (LUNA does).
+
+**Overlap warnings** (spec 5), local: a channel in two or more groups sharing a link (with how
+many tracks a Mix move on it reaches, off groups marked `[off]`), a group holding a folder and
+something inside it when the group has Mix (verify 6: LUNA moves each member once, but the
+level change is heard twice, on the track and on the folder bus), empty groups. The ⚠ button in the tools shows the count and toggles
+tints (`--warn-row`, amber stroke) on the rows and group headers the warnings are about; a
+tinted row's tooltip says why, a collapsed folder stands for what's inside, and it scrolls to
+the first. Nothing above the grid changes size (2026-12-08, the user's ask): messages show in
+the grid's corner (Settings keeps its own line), and a smart group's waiting first update shows
+on its header (amber ↻) with Apply / Keep it as is in its menu.
+
 **Rename and links** (spec 2 gap). `luna.raw.set(group.path + '/name', name)` /
 `(group.path + '/group_attributes', 'edit,mix')`: works in LUNA (check 2). If refused and Settings allows:
 `delete_group`, then raw `new_group` with **the same uid**, members and links, then
@@ -112,7 +193,54 @@ later smart definitions) need no remapping.
 Group colors: session storage `com.ahlstromaudio.group_manager.view`, record = group uid,
 field `color` (not undoable; view state).
 
+**Smart groups** (spec 7). Session storage context `com.ahlstromaudio.group_manager.smart`,
+record = group uid, one field per part: `rules`, `pinnedIn`, `pinnedOut`, `auto`, `confirmed`.
+Plain writes, not undo steps (like settings). A rule's conditions all hold; any rule matches. A
+folder rule keeps the folder's uid and its path (`Vocals/BGVs`), so it survives the folder being
+remade with the same name. Rules reach tracks and plain buses, never folder buses (pins can).
+- Only groups with a definition are ever changed. An update is one transaction "Update smart
+  groups" with raw posts inside (check 1's pattern); never during playback (held until stop).
+- Triggers: `S.factsKey` (parent, name, color, category, subtype, LUNA label per channel) changes
+  on a render → `createQuietTimer` (3 s); Auto Sort's `lastRun.at` → at once; Update now (group
+  menu, ••• menu, cell menu). Opening the window counts as a change, so edits made while it was
+  closed are caught up.
+- First automatic change of an unconfirmed definition goes to the group header (amber ↻) and its menu (Apply / Keep it as is, which turns off
+  auto). Groups from folders start confirmed (they match their folder when made).
+- A click, paint or Add/Remove selected on a smart group writes a pin and then brings the members
+  in line. Pins show as a corner mark (a folder: anything inside pinned). Right-click: Remove pin.
+- A smart group that's gone keeps its definition until the session is next opened (`pruneDefs`),
+  so undoing a delete, or a rename that remakes the group under the same uid, keeps it smart.
+
+**Rule editor** (spec 7.1, 7.3): the `#rulesPanel` footer, state in `editor` (`{ gid, rules }`,
+plain rule objects edited in place; condition edits only refresh the preview, add/remove rule or
+a template rebuild the boxes). Choices come from `S.choices` (the session's categories,
+subtypes, LUNA labels and colors, used ones first; unused dimmed). Save on a group:
+`S.saveRules` (members one undo step "Smart group rules", pins kept, confirmed). New:
+`S.createSmartGroup` (one undo step "New smart group"). Templates: `S.TEMPLATES` (Drums, All
+vocals, BGVs, Guitars, Keys and synths) plus the user's, `{ name, rules }` replaced by name;
+a folder condition in a template finds the folder by path in another session.
+
+**Groups from folders** (spec 6). ••• > Groups from folders. Folders that hold tracks directly are
+picked; subfolders per folder; group names "Folder name" (`BGVs`) or "With parent folders" (`Vocals BGVs`) (`settings.folderNames`); links;
+Keep in sync (`settings.keepInSync`). One transaction "Groups from folders". A group with the
+same name gets only the missing members; when it becomes smart, what it held outside the folder
+is pinned in, so syncing never drops it. Folder names with `"`, `\` or line breaks are skipped.
+
 ## SDK facts learned the hard way
+
+- **After Session Prep's New Mix, the window stayed on the old session** (2026-12-08, LUNA):
+  LUNA didn't tell this page that the new session came forward. `G.followSession` rebinds when
+  the SDK's current session changes, re-reads `/sessions/focused_session` whenever the session
+  list changes, and `main.js` asks again on window focus, becoming visible and (at most every
+  2 s) a click. `bindSession` also waits for `buses.membersReady()`: a folder not read yet has
+  no folder mode, so its tracks showed at the top with no folder rows.
+  Second try (same day): LUNA **dropped this page's connection** during the swap; the SDK
+  reconnected but nothing rebound, so the window sat on "reconnecting…" with no tracks and
+  "data not found". Now a reconnect re-reads the focused session and binds from scratch, and a
+  session bound while `loaded` is false is bound again when it turns true. The mock can't drop a
+  connection, so this is untested until LUNA.
+- **Session Prep is Auto Sort renamed** (0.7, same id `com.ahlstromaudio.auto_sort`, same
+  storage contexts). The UI says Session Prep; code names stay `autoSort`.
 
 - **A group remade under the same uid keeps its old properties in the SDK's mirror** (LUNA,
   not the mock). The collection reuses the path, `store.wasRead` is still true, so the new
@@ -128,7 +256,7 @@ field `color` (not undoable; view state).
   as `uasrv.invalid_property` by LUNA and the mock alike: 0.1's check 2 "refusal" was this.
   The mock stores a plain property set but **doesn't push it**, so `rawSetGroup` re-reads
   the group when no push comes within a second.
-- **Never write `selection_groups`.** As text (`store.set` on the property) LUNA quoted it
+- **Never write `selection_groups` through the SDK** (only with `rawTextSet`, verify 4c). As text (`store.set` on the property) LUNA quoted it
   again; as a list (`raw.set(ctx + '/selection_groups', [uids])`) LUNA set it to `null`.
   Both times LUNA switched **every** group off and the editor context became `[]`; the user
   had to switch them back on in LUNA. `parseGroupsOn` still reads the double-quoted form.
@@ -190,12 +318,52 @@ Settings > Troubleshooting has the tools. Record each answer here.
      escapes.** So `selection_groups` (JSON text, full of quotes) can't be written through
      the SDK at all, and names with `"`, `\` or line breaks come out wrong. `renameGroup`
      and `createGroup` refuse those characters (`UNSAFE_TEXT`). ON/OFF stays read-only.
-5. Does the `mix` link carry mute and solo, or only gain and pan?
-6. A group holding a folder and its children: what moves?
+4c. Hand-made line (2026-12-08). **Works in LUNA** (all three steps, then the header switches):
+   step 1 stored `A "q"` exactly as sent (`as-sent`); step 2 wrote the list of 3 uids back and
+   main and editor read back the same, groups unchanged in LUNA; step 3 switched group A off
+   (main and editor both without its uid). LUNA reads compact JSON (`["a","b"]`) fine; it
+   needn't be pretty-printed. **Confirms the bug model: LUNA drops a text value's first and last
+   character and keeps the rest, escapes included.** `rawTextSet(luna, path,
+   text)` asks the SDK to `raw.set` a quote-free placeholder and, for that one call only, wraps
+   `WebSocket.prototype.send` to swap `"placeholder"` for `"text"` with the quotes left as they
+   are (browser API only, no SDK internals; the SDK calls `socket.send` synchronously in
+   `request`, `luna.raw` is the port and caches nothing). If LUNA drops the first and last
+   character and keeps the rest (check 5), `set <ctx>/selection_groups "["a","b"]"` stores
+   `["a","b"]`. Ladder, each step unlocking the next per session:
+   1. `checkRawFrame`: rename to `NAME "q"`, read back (`as-sent` / `cut` / `other` /
+      `refused`), rename back. Harmless.
+   2. `checkOnOffRewrite`: write the current list back unchanged (compact JSON, sorted), main
+      then editor, each read back; stops after main if main is wrong. Can switch every group off.
+   3. `checkGroupSwitchText`: flip the picked group. Then check in LUNA that only it changed
+      and that it stops moving its tracks (the moves line shows it).
+   Tests: `tests/onoff.test.js` against a stand-in socket modelling LUNA's strip (and `cut`,
+   `null` failures). The mock doesn't use a WebSocket, so on the mock step 1 says `refused`.
+5. Does the `mix` link carry mute and solo, or only gain and pan? **Yes, mute and solo too**: with
+   an active group linked on Mix, muting or soloing one member mutes or solos them all (2026-12-04).
+   Also (milestone 3): switching a group off in LUNA drops its tracks from the moves line, so
+   `affectedTracks` leaves out groups that are off, as fact 218 says.
+6. A group holding a folder and its children: what moves? **Each member once** (2026-12-04,
+   group Edit + Mix with the Drums folder bus, Kick inside it and Bass outside): Bass −3 dB moved
+   Kick and the Drums bus −3 dB each (not Kick twice); the Drums bus −3 dB moved Kick −3 dB;
+   nudging Bass's clip one step moved Kick's one step; cut and trim likewise; every undo one
+   step. So LUNA doesn't double anything, but on Mix the folder's tracks are heard twice as far
+   (their fader and the bus). The folder warning is only for groups with Mix, and says that.
 7. Simultaneous `begin`/write/`end` on several gains: undo steps and automation.
 8. `effect.copyTo` in a transaction: one undo step?
 9. Reading `com.ahlstromaudio.auto_sort.tracks` in real LUNA, and `onChange` for `lastRun.at` while Auto Sort runs (needs Auto Sort to write `lastRun`).
 10. Window and editor targets both work; `run_hidden` keeps the page alive while hidden.
+11. Milestone 4a in LUNA: groups from folders is one undo step and the new groups come out on
+    (raw `new_group` inside a transaction; the mock leaves them off). Move a track into a
+    synced folder: it joins about 3 s later, one undo step "Update smart groups". Not during
+    playback; it happens at stop. A pin click is one undo step for the members. Does
+    `session.transport.playing` read right without loading anything?
+13. Hide and focus: **work in LUNA** (2026-12-08): the plain list write hides tracks, the header
+    toggles light up, Focus ends with a second click, Show all tracks enables. Still to try: folder
+    rows hiding when the folder is a member.
+12. Milestone 4b in LUNA: **works** (2026-12-09): Make smart… on a plain group (preview matches,
+    one undo step), New smart group from a template (one undo step, group on), a saved template
+    showing up after restarting LUNA (preferences). Also working: folder rows hide when the folder
+    is a member, the empty-space click clears LUNA's selection, header drag to reorder.
 
 Also to try in LUNA for milestone 2: painting with a real pointer, header drag and drop in
 LUNA's web view (the menu has Move left / Move right as a fallback), selection sync both ways

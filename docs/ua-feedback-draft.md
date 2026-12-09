@@ -1,6 +1,6 @@
 # Draft: feedback to Universal Audio (not sent)
 
-Status: **on hold** (2026-12-03). More things to try before sending. When ready, send with:
+Status: **ready to send** (updated 2026-12-08: workaround found and confirmed in LUNA). Send with:
 
 ```sh
 npx ua-builder feedback improvement --title "Group on/off: LUNA keeps JSON escapes in text sets; no API to switch a group" --body-file docs/ua-feedback-draft.md
@@ -8,7 +8,7 @@ npx ua-builder feedback improvement --title "Group on/off: LUNA keeps JSON escap
 
 It opens a prefilled GitHub issue in the browser to check and submit (needs a GitHub
 account). Trim this header first. The evidence behind each point is in `CLAUDE.md`, "Verify
-in LUNA", items 2, 3, 4 and 4b.
+in LUNA", items 2, 3, 4, 4b and 4c.
 
 ---
 
@@ -27,6 +27,12 @@ changes and an on/off switch per group.
   and `editor` (`[]`).
 - LUNA itself switches a group by writing that same text to `main`, then `editor`. It's not
   an undo step.
+- Confirmed model: LUNA drops the first and last character of the value and keeps the rest.
+  A hand-made line `set <path> "A "q""` (quotes not escaped) stores `A "q"`, and
+  `set <ctx>/selection_groups "["a","b"]"` stores a list LUNA reads correctly: groups switch
+  on and off as expected. Group Manager does this by swapping a placeholder in the outgoing
+  WebSocket text, which only works because of the bug and will break once it's fixed (so
+  please say when it is).
 
 **No API to switch a group on or off.**
 

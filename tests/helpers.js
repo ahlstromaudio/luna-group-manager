@@ -5,11 +5,15 @@ import { Luna } from '@uaudio/luna-builder-sdk';
 globalThis.Luna = Luna;
 await import('../facts.js');
 await import('../groups.js');
+await import('../moves.js');
+await import('../smart.js');
 await import('./fixtures/mix.js');
 
 export { Luna };
 export const F = globalThis.GMFacts;
 export const G = globalThis.GMGroups;
+export const M = globalThis.GMMoves;
+export const S = globalThis.GMSmart;
 
 /** The mix fixture, connected. `autoSort`: 'schema1' (default), 'categories', 'schema2' or null. */
 export async function mixSession(options = {}) {

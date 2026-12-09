@@ -418,6 +418,258 @@
     };
   }
 
+  // ---- Hand-made text writes (on/off experiment, 2026-12-08) -----------------------------------
+  // LUNA keeps the escapes of a text value an Add On sets (check 5): the SDK sends
+  // `set <path> "a \"b\""` and LUNA stores `a \"b\"`, apparently dropping the first and last
+  // character and nothing else. If so, sending `set <path> "a "b""` would store `a "b"`, and
+  // selection_groups (JSON text) could be written. The SDK always escapes, so rawTextSet asks
+  // it to write a quote-free placeholder and, for that one call, swaps the placeholder in the
+  // outgoing WebSocket text for the hand-made value. Only browser API, no SDK internals.
+
+  const SAFE_UID = /^[A-Za-z0-9_.:-]+$/;
+
+  /**
+   * Set a text property to `text` exactly, quotes unescaped. -> resolves as luna.raw.set does.
+   * Throws if the line never went through a WebSocket (the mock, or a future SDK framing).
+   */
+  async function rawTextSet(luna, path, text, { socketProto = globalThis.WebSocket?.prototype } = {}) {
+    if (typeof text !== 'string' || /[\u0000-\u001f]/.test(text)) throw new Error('rawTextSet: only single-line text');
+    if (!socketProto || typeof socketProto.send !== 'function') throw new Error('rawTextSet: no WebSocket in this page');
+    const marker = `GMRAW${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    const original = socketProto.send;
+    let hit = false;
+    socketProto.send = function (data) {
+      if (!hit && typeof data === 'string' && data.startsWith('set ') && data.includes(`"${marker}"`)) {
+        hit = true;
+        data = data.replace(`"${marker}"`, () => `"${text}"`);
+      }
+      return original.call(this, data);
+    };
+    try {
+      await luna.raw.set(path, marker);
+    } finally {
+      socketProto.send = original;
+    }
+    if (!hit) throw new Error("rawTextSet: the SDK didn't send a WebSocket text line this Add On could adjust");
+  }
+
+  const readValue = async (luna, path) => {
+    const r = await luna.raw.get(path).catch((e) => ({ error: e?.message ?? String(e) }));
+    return r && typeof r === 'object' && 'value' in r ? r.value : r;
+  };
+
+  /**
+   * Step 1, harmless: rename a group to `NAME "q"` with a hand-made line, read back what LUNA
+   * stored, then put the name back with an ordinary write. Two undo steps, both renames.
+   * -> { ok, model: 'as-sent'|'cut'|'other'|'refused', sent, stored, restored, note }
+   */
+  async function checkRawFrame(luna, session, group, opts = {}) {
+    const name0 = group.name.value ?? '';
+    if (UNSAFE_TEXT.test(name0)) return { ok: false, model: 'refused', note: 'Pick a group whose name has no quote or backslash in it.' };
+    const sent = `${name0} "q"`;
+    const path = `${group.path}/name`;
+    let error = null;
+    await rawTextSet(luna, path, sent, opts).catch((e) => (error = e?.message ?? String(e)));
+    await sleep(opts.wait ?? 300);
+    const stored = error ? undefined : await readValue(luna, path);
+    await luna.raw.set(path, name0).catch(() => undefined);
+    await sleep(opts.wait ?? 300);
+    const restored = await readValue(luna, path);
+    const model = error ? 'refused' : stored === sent ? 'as-sent' : typeof stored === 'string' && sent.startsWith(stored) ? 'cut' : 'other';
+    return {
+      ok: model === 'as-sent',
+      model,
+      sent,
+      stored,
+      ...(error ? { error } : {}),
+      restored: restored === name0 ? 'yes' : restored,
+      note: {
+        'as-sent': 'LUNA stored it exactly as sent: a hand-made line can carry quotes. Step 2 is unlocked.',
+        cut: 'LUNA stopped at the first quote. A hand-made line can\'t carry quotes, so stop here.',
+        other: 'LUNA stored something else. Stop here and paste this back.',
+        refused: 'The line was refused or couldn\'t be sent. Stop here and paste this back.',
+      }[model],
+    };
+  }
+
+  /**
+   * Write the groups that are on as LUNA keeps them (JSON text of uids, sorted), with a hand-made
+   * line: main, then editor (as LUNA does), each read back. Not an undo step, in LUNA either.
+   * -> { ok, error?, sent, main, editor }
+   */
+  async function writeGroupsOnText(luna, session, uids, opts = {}) {
+    const list = [...new Set(uids.map(String))].sort();
+    if (!list.every((u) => SAFE_UID.test(u))) return { ok: false, error: 'a group uid has characters this write would not carry' };
+    const sent = JSON.stringify(list);
+    const base = `/sessions/${session.uid}/contexts`;
+    const same = (raw) => (parseGroupsOn(raw) ?? ['\u0000']).slice().sort().join('\n') === list.join('\n');
+    const results = {};
+    for (const ctx of ['main', 'editor']) {
+      const before = await rawGroupsOn(luna, session, ctx).catch(() => undefined);
+      if (before === undefined && ctx === 'editor') break; // no editor context (the mock)
+      try {
+        await rawTextSet(luna, `${base}/${ctx}/selection_groups`, sent, opts);
+      } catch (e) {
+        return { ok: false, error: e?.message ?? String(e), sent, ...results };
+      }
+      await sleep(opts.wait ?? 200);
+      results[ctx] = await rawGroupsOn(luna, session, ctx).catch(() => undefined);
+      if (!same(results[ctx])) {
+        await luna.store?.load?.(session.context.path, { children: false }).catch(() => undefined);
+        return { ok: false, error: `LUNA's ${ctx} list didn't come back as written`, sent, ...results };
+      }
+    }
+    await luna.store?.load?.(session.context.path, { children: false }).catch(() => undefined);
+    return { ok: true, sent, ...results };
+  }
+
+  // ---- Hiding tracks (backlog 6 and 7): the main edit context's `hidden_tracks` -----------------
+  // Seen in LUNA (2026-12-08, the hide recorder): hiding a group's tracks in LUNA pushes
+  // `contexts/main/hidden_tracks` as a real JSON list (not text), one uid added per push, with
+  // "000...0" first; showing them takes the uids out again and leaves the zeros. Never set it reads
+  // as the text "[]". The editor context's copy stays "[]", and undo_uid doesn't change (not an undo
+  // step). The first try wrote JSON text to main and editor with the hand-made line, which LUNA
+  // ignored. Now it's a plain list write to main only, read back.
+
+  const ZERO_UID = '00000000000000000000000000000000';
+
+  /** One property of an edit context, read from LUNA directly. -> raw value (undefined if absent) */
+  async function rawContextProp(luna, session, ctx, prop) {
+    const dump = await luna.raw.get(`/sessions/${session.uid}/contexts/${ctx}`, { properties: true, children: false, commands: false });
+    const props = dump?.properties ?? dump ?? {};
+    const v = props[prop];
+    return v && typeof v === 'object' && !Array.isArray(v) && 'value' in v ? v.value : v;
+  }
+
+  /** `hidden_tracks` as a list of uids: [] when empty, null when its shape isn't known. */
+  function parseHidden(raw) {
+    if (raw === null || raw === undefined || raw === '' || raw === 'null') return [];
+    return parseGroupsOn(raw);
+  }
+
+  /**
+   * Follow LUNA's hidden list: fn(list) on every push of `contexts/main/hidden_tracks` (the SDK's
+   * own copy of the property stayed at its first value in LUNA, 2026-12-08). -> unsubscribe
+   */
+  function watchHidden(luna, session, fn) {
+    const ctx = `/sessions/${session.uid}/contexts/main`;
+    const path = `${ctx}/hidden_tracks`;
+    // The whole session, as the hide recorder did (that's where LUNA's pushes were seen).
+    return luna.raw.subscribe(
+      `/sessions/${session.uid}`,
+      (e) => {
+        if (e?.path !== path) return;
+        const list = parseHidden(e.data);
+        if (list) fn(list);
+      },
+      { recursive: true },
+    );
+  }
+
+  async function readHidden(luna, session) {
+    const raw = await rawContextProp(luna, session, 'main', 'hidden_tracks').catch(() => undefined);
+    return { raw, list: parseHidden(raw) };
+  }
+
+  /**
+   * The list to send: LUNA's current entries that stay, in their order (its zeros entry kept),
+   * then the new ones. -> list of uids
+   */
+  function hiddenList(current, uids) {
+    const want = new Set(uids.map(String));
+    const out = [];
+    for (const u of current ?? []) if ((u === ZERO_UID || want.has(u)) && !out.includes(u)) out.push(u);
+    if (!out.includes(ZERO_UID) && (current ?? []).length) out.unshift(ZERO_UID);
+    for (const u of want) if (!out.includes(u)) out.push(u);
+    return out;
+  }
+
+  /** Make `uids` the hidden tracks: one list write to the main context, read back. */
+  async function writeHidden(luna, session, uids, opts = {}) {
+    const path = `/sessions/${session.uid}/contexts/main/hidden_tracks`;
+    const before = await rawContextProp(luna, session, 'main', 'hidden_tracks').catch(() => undefined);
+    const current = parseHidden(before);
+    if (current === null) return { ok: false, error: "LUNA's hidden list has a shape this doesn't know, so it wasn't changed", before };
+    const sent = hiddenList(current, uids);
+    try {
+      await luna.raw.set(path, sent);
+    } catch (e) {
+      return { ok: false, error: e?.message ?? String(e), before, sent };
+    }
+    await sleep(opts.wait ?? 200);
+    const after = await rawContextProp(luna, session, 'main', 'hidden_tracks').catch(() => undefined);
+    const key = (l) => [...new Set((l ?? []).filter((u) => u !== ZERO_UID))].sort().join('|');
+    if (key(parseHidden(after)) !== key(sent)) {
+      return { ok: false, error: `LUNA's hidden list came back as ${JSON.stringify(after)?.slice(0, 120)}`, before, sent, after };
+    }
+    return { ok: true, before, sent, after };
+  }
+
+  /** What "Hide group" hides: its members, folder rows included when the folder is a member. */
+  function hideTargets(session, gid) {
+    return [...(session.groups.byId(gid)?.members.value ?? [])].map(String);
+  }
+
+  /**
+   * What "Solo focus" hides: every channel in the grid except the group's members, what's inside
+   * member folders, and the folders above members (hiding a folder would hide them too).
+   */
+  function focusTargets(session, gid, tree = Luna.folderTree(session)) {
+    const keep = new Set();
+    for (const id of hideTargets(session, gid)) {
+      keep.add(id);
+      for (const d of tree.descendants(id) ?? []) keep.add(d.id);
+      let p = tree.row(id)?.parentId ?? null;
+      while (p) {
+        keep.add(p);
+        p = tree.row(p)?.parentId ?? null;
+      }
+    }
+    return tree.rows.filter((r) => isGridChannel(r.channel) && !keep.has(r.id)).map((r) => r.id);
+  }
+
+  /** Step 2: write LUNA's current list back unchanged. -> { ok, before, ...writeGroupsOnText } */
+  async function checkOnOffRewrite(luna, session, opts = {}) {
+    const before = await rawGroupsOn(luna, session, 'main').catch(() => undefined);
+    const list = parseGroupsOn(before);
+    if (!list) return { ok: false, before, note: "LUNA's list can't be read, so nothing was written. Switch the groups in LUNA first." };
+    const r = await writeGroupsOnText(luna, session, list, opts);
+    return {
+      ...r,
+      before,
+      note: r.ok
+        ? 'Written and read back the same, in every context. Do all groups still show the same in LUNA? If so, step 3 is unlocked.'
+        : 'Didn\'t come back as written. If LUNA\'s groups are all off, switch them back on in LUNA, and paste this back.',
+    };
+  }
+
+  /** Switch groups on or off with the hand-made write, from LUNA's current list. */
+  async function setGroupsOnText(luna, session, uids, on, opts = {}) {
+    const current = parseGroupsOn(await rawGroupsOn(luna, session, 'main').catch(() => undefined));
+    if (!current) return { ok: false, error: "LUNA's list of groups that are on can't be read, so it wasn't changed" };
+    const now = new Set(current);
+    for (const u of uids) on ? now.add(u) : now.delete(u);
+    const live = new Set(session.groups.items.map((g) => g.id));
+    return writeGroupsOnText(luna, session, [...now].filter((u) => live.has(u)), opts);
+  }
+
+  /** Step 3: flip one group (run again to flip it back). */
+  async function checkGroupSwitchText(luna, session, group, opts = {}) {
+    const list = parseGroupsOn(await rawGroupsOn(luna, session, 'main').catch(() => undefined));
+    if (!list) return { ok: false, note: "LUNA's list can't be read, so nothing was written." };
+    const was = list.includes(group.id);
+    const r = await setGroupsOnText(luna, session, [group.id], !was, opts);
+    return {
+      ...r,
+      group: group.name.value,
+      was: was ? 'on' : 'off',
+      now: r.ok ? (was ? 'off' : 'on') : 'see main/editor',
+      note: r.ok
+        ? `LUNA's list now has ${group.name.value} ${was ? 'off' : 'on'}. Check in LUNA that only it changed, and that it ${was ? "doesn't" : 'does'} move its tracks. Run again to switch it back.`
+        : "Didn't work. If LUNA's groups are all off, switch them back on in LUNA, and paste this back.",
+    };
+  }
+
   /**
    * The commands LUNA lists on the edit contexts, the session, its groups folder and one group
    * (to find how LUNA switches a group on or off). -> { [where]: string[] }
@@ -671,7 +923,47 @@
     return { name, links };
   }
 
+  /**
+   * Follow LUNA's focused session. `onSession(session | undefined)` runs whenever the session
+   * the SDK names as current is not the one last reported. LUNA doesn't always push
+   * `focused_session` to other Add Ons (fact 245; seen after Session Prep's New Mix), so
+   * `recheck()` asks LUNA again; call it when this window comes forward. It also runs whenever
+   * the list of open sessions changes. -> { recheck, off }
+   */
+  function followSession(luna, onSession) {
+    let last = luna.sessions.current();
+    let checking = null;
+    const report = () => {
+      const now = luna.sessions.current();
+      if (now === last) return;
+      last = now;
+      onSession(now);
+    };
+    const recheck = () => {
+      if (!checking) {
+        checking = luna.store
+          .load('/sessions/focused_session')
+          .catch(() => undefined)
+          .then(() => {
+            checking = null;
+            report();
+          });
+      }
+      return checking;
+    };
+    const offs = [luna.sessions.focused.onChange(report), luna.sessions.items.onChange(() => (report(), recheck()))];
+    return { recheck, off: () => offs.forEach((off) => off()), current: () => last };
+  }
+
   globalThis.GMGroups = {
+    followSession,
+    parseHidden,
+    hiddenList,
+    watchHidden,
+    readHidden,
+    writeHidden,
+    hideTargets,
+    focusTargets,
     ATTRS,
     LETTER,
     ATTR_LABEL,
@@ -706,6 +998,7 @@
     inspectContexts,
     groupishProperties,
     checkTransaction,
+    UNSAFE_TEXT,
     checkRawSet,
     refreshGroup,
     parseGroupsOn,
@@ -718,6 +1011,12 @@
     setGroupsOn,
     tryGroupSwitch,
     checkEscapes,
+    rawTextSet,
+    checkRawFrame,
+    writeGroupsOnText,
+    checkOnOffRewrite,
+    setGroupsOnText,
+    checkGroupSwitchText,
     describeOnOff,
     recordChanges,
   };

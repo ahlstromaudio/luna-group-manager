@@ -14,10 +14,16 @@
       --stroke: var(--luna-list-size-stroke) solid var(--luna-list-color-border);
       --cell: 28px;
       --row: var(--luna-list-size-row-height);
-      --head: 184px;
+      --head: 222px;
+      /* The name column never changes width, so the group columns always start in the same place. */
+      --names: 260px;
       /* Group Manager's own two: a cell being painted in, and one being painted out. */
       --paint-in: var(--luna-list-tools-toggle-selected);
       --paint-out: var(--luna-list-footer-palette-03);
+      /* Rows that move with the selected one, and what warnings are about (the ⚠ button). */
+      --moved-row: var(--luna-list-footer-palette-13);
+      --warn-row: var(--luna-list-footer-palette-06);
+      --warn-mark: var(--luna-list-color-current);
     }
     * { box-sizing: border-box; }
     html, body { height: 100%; }
@@ -62,7 +68,7 @@
     .tools {
       flex: none;
       display: grid;
-      grid-template-columns: minmax(var(--luna-list-tools-height), 1fr) minmax(var(--luna-list-tools-height), 1fr) var(--luna-list-tools-height);
+      grid-template-columns: minmax(var(--luna-list-tools-height), 1fr) minmax(var(--luna-list-tools-height), 1fr) var(--luna-list-tools-fixed-width) var(--luna-list-tools-height);
       gap: var(--luna-list-tools-gap);
       padding: calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) var(--luna-list-tools-header-gap);
     }
@@ -81,6 +87,10 @@
     .tbtn:hover:not(:disabled), .tbtn[aria-expanded="true"] { color: var(--luna-list-tools-text-hover); }
     .tools .tbtn { padding: 0; }
     .tbtn svg { display: block; width: 16px; height: 4px; }
+    .tbtn.warn { gap: 6px; color: var(--luna-list-color-text-index); }
+    .tbtn.warn.has { color: var(--luna-list-tools-text); }
+    .tbtn.warn.has:hover, .tbtn.warn[aria-expanded="true"] { color: var(--luna-list-tools-text-hover); }
+    .tbtn.warn svg { width: 13px; height: 12px; }
     .search { position: relative; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-tools-radius); }
     .search::before { content: ""; position: absolute; left: min(7px, calc((100% - 16px) / 2)); top: 5px; width: 16px; height: 16px; background: var(--luna-list-icon-search) center / contain no-repeat; pointer-events: none; }
     .search input { width: 100%; height: 100%; padding: 0 8px 0 32px; border: 0; border-radius: inherit; background: transparent; color: var(--luna-list-color-text-row); outline: none; }
@@ -89,8 +99,80 @@
 
     /* Messages: a field-colored panel between the tools and the grid. */
     #message { flex: none; margin: 0 calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) var(--luna-list-tools-header-gap); padding: 4px 8px; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-size-radius); color: var(--luna-list-color-text-detail); line-height: 18px; }
-    #message:empty { display: none; }
+    #message:empty, body[data-view="grid"] #message { display: none; }
     #message.ok, #message.err { color: var(--luna-list-color-text-row); }
+    .panel { flex: none; margin: 0 calc(var(--luna-list-tools-inset) - var(--luna-list-size-stroke)) var(--luna-list-tools-header-gap); padding: 4px 8px; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-size-radius); color: var(--luna-list-color-text-detail); line-height: 18px; }
+
+    /* What moves: the selected row's reach per link. One color per link, also on the rows. */
+    .corner .cmoves { display: flex; align-items: center; gap: 10px; color: var(--luna-list-color-text-row); white-space: nowrap; overflow: hidden; }
+    .corner .cmoves .mvlink { display: inline-flex; align-items: center; gap: 4px; }
+    .corner .cmoves .mvlink.none { opacity: 0.45; }
+    .corner .cmsg { color: var(--luna-list-color-text-detail); white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; line-height: 16px; }
+    .corner .cmsg:empty { display: none; }
+    /* Never let a message or the moves line widen the corner (that pushed the groups right). */
+    .corner .cmsg, .corner .cmoves { width: 0; min-width: 100%; }
+    .corner .cmsg.ok, .corner .cmsg.err { color: var(--luna-list-color-text-row); }
+    .corner .cmsg.warn, .corner .cmsg.err { padding-left: 8px; box-shadow: inset 2px 0 0 var(--warn-mark); }
+    .mvl { display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 2px; font-size: 9px; line-height: 14px; text-align: center; color: var(--luna-list-color-text-row); }
+    .mvl.edit { background: var(--luna-list-footer-palette-14); }
+    .mvl.mix { background: var(--luna-list-footer-palette-10); }
+    .mvl.plugin { background: var(--luna-list-footer-palette-05); }
+    .mvl.send { background: var(--luna-list-footer-palette-01); }
+    /* Rows that move with the selected one: tinted, with a left stroke. */
+    #grid tr.moved td { background: var(--moved-row); }
+    #grid tr.moved td.rowhead { box-shadow: inset 2px 0 0 var(--luna-list-footer-action-border); }
+    /* Warnings shown (the ⚠ button): the rows and groups they are about. */
+    #grid tr.warned td { background: var(--warn-row); }
+    #grid tr.warned td.rowhead, #grid tr.warned-inside td.rowhead { box-shadow: inset 2px 0 0 var(--warn-mark); }
+    #grid th.col.warned { box-shadow: inset 0 -2px 0 var(--warn-mark); }
+    .tbtn.warn[aria-pressed="true"] { color: var(--luna-list-tools-text-hover); border-color: var(--warn-mark); }
+
+    /* Overlap warnings */
+    /* Smart groups: header marker, pins on cells, the preview bar */
+    .colhead .gsmart { display: flex; color: var(--luna-list-color-text-row); }
+    .colhead .gsmart svg { width: 11px; height: 11px; }
+    .colhead .gsmart.manual { opacity: 0.45; }
+    .pin { position: absolute; top: 2px; right: 2px; width: 0; height: 0; border-style: solid; border-width: 0 7px 7px 0; border-color: transparent; pointer-events: none; }
+    .pin.in { border-right-color: var(--pin); }
+    .pin.out { border-right-color: var(--luna-list-color-text-index); }
+    .pin.out::after { content: ''; position: absolute; left: 3px; top: 1px; width: 2px; height: 2px; background: var(--luna-list-color-column-header); }
+    .colhead .gsmart.pending { color: var(--warn-mark); opacity: 1; }
+    #grid th.col.pending { box-shadow: inset 0 -2px 0 var(--warn-mark); }
+
+    /* Smart group rule editor */
+    #ruleList { display: flex; flex-direction: column; gap: 4px; }
+    #rulesPanel .frows { max-height: 52vh; overflow: auto; padding-bottom: 2px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+    .chips button { height: 22px; padding: 0 8px; border-radius: var(--luna-list-tools-toggle-radius); background: var(--luna-list-tools-field); border: var(--stroke); color: var(--luna-list-tools-text); white-space: nowrap; }
+    .chips button:hover { color: var(--luna-list-tools-text-hover); }
+    .chips button[aria-pressed="true"] { background: var(--luna-list-tools-toggle-selected); color: var(--luna-list-tools-text-hover); }
+    .chips button.unused { opacity: 0.6; }
+    .chips .tpl { display: inline-flex; }
+    .chips .tpl button + button { margin-left: -1px; padding: 0 6px; }
+    .chips .sw { width: 22px; padding: 0; border: var(--luna-list-size-stroke) solid var(--luna-list-footer-swatch-border); }
+    .chips .sw[aria-pressed="true"] { border-color: var(--luna-list-footer-swatch-selected-border); box-shadow: 0 0 0 1px var(--luna-list-footer-swatch-selected-border); }
+    .rule { border: var(--stroke); border-radius: var(--luna-list-size-radius); padding: 4px 8px 6px; display: flex; flex-direction: column; gap: 4px; }
+    .rule .rhead { display: flex; align-items: center; justify-content: space-between; color: var(--luna-list-color-text-index); text-transform: uppercase; font-size: 10px; letter-spacing: 0.04em; }
+    .rule .rhead .tbtn { height: 20px; font-size: 10px; text-transform: uppercase; }
+    .rule .frow { min-height: 24px; }
+    .rule .field { height: 22px; }
+    .ror { align-self: center; color: var(--luna-list-color-text-index); text-transform: uppercase; font-size: 10px; letter-spacing: 0.04em; }
+    .folderpick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+    .folderpick label { display: flex; align-items: center; gap: 4px; color: var(--luna-list-color-text-detail); }
+    .folderpick input[type="checkbox"], #rulesPanel .check input { accent-color: var(--luna-list-tools-toggle-selected); }
+    #rulePreview { color: var(--luna-list-color-text-row); }
+    #rulePreview .detail { display: block; font-size: 12px; line-height: 16px; }
+
+    /* Groups from folders */
+    #folderList { max-height: 34vh; overflow: auto; margin: 0 calc(-1 * var(--luna-list-footer-inset)); padding: 0 var(--luna-list-footer-inset); border-bottom: var(--stroke); }
+    #folderList .fl { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+    #folderList .fl + .fl { border-top: var(--stroke); }
+    #folderList .fl label { display: flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
+    #folderList .fl .fname { color: var(--luna-list-color-text-row); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #folderList .fl .fdet { flex: 1; min-width: 0; color: var(--luna-list-color-text-detail); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #folderList .fl .fsub { flex: none; color: var(--luna-list-color-text-detail); font-size: 12px; }
+    .fnames { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+    #folderList input { flex: none; margin: 0; accent-color: var(--luna-list-tools-toggle-selected); }
 
     .view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
@@ -101,7 +183,7 @@
     #grid thead th.fill { cursor: default; }
     #grid th, #grid td { padding: 0; font-weight: inherit; }
     #grid thead th { position: sticky; top: 0; z-index: 2; height: var(--head); background: var(--luna-list-color-column-header); border-bottom: var(--stroke); vertical-align: bottom; color: var(--luna-list-color-text-header); }
-    #grid th.corner { left: 0; z-index: 4; min-width: 240px; max-width: 320px; text-align: left; border-right: var(--stroke); }
+    #grid th.corner { left: 0; z-index: 4; width: var(--names); min-width: var(--names); max-width: var(--names); text-align: left; border-right: var(--stroke); }
     .corner .cwrap { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; height: var(--head); padding: 9px 12px 8px; }
     .corner .session { color: var(--luna-list-color-text-title); }
     .corner .counts { color: var(--luna-list-color-text-index); }
@@ -109,7 +191,8 @@
     #grid th.col { width: var(--cell); min-width: var(--cell); max-width: var(--cell); border-left: var(--stroke); cursor: grab; }
     #grid th.corner + th.col { border-left: 0; }
     #grid th.col:hover { background: var(--luna-list-tools-field); }
-    #grid th.col.focus { background: var(--luna-list-color-selected-row); }
+    #grid th.col.focus, #grid th.col.hl, #grid th.col.gsel { background: var(--luna-list-color-selected-row); }
+    #grid th.col.gsel { box-shadow: inset 0 2px 0 var(--luna-list-footer-action-border); }
     #grid th.col.dragover-l { box-shadow: inset 2px 0 0 var(--luna-list-footer-action-border); }
     #grid th.col.dragover-r { box-shadow: inset -2px 0 0 var(--luna-list-footer-action-border); }
     .colhead { display: flex; flex-direction: column; align-items: center; height: var(--head); padding: 7px 0 4px; gap: 4px; }
@@ -123,6 +206,9 @@
     .colhead .gcount { color: var(--luna-list-color-text-index); }
     .colhead .gpower { font-size: 9px; letter-spacing: 0.02em; color: var(--luna-list-color-text-index); }
     .colhead .gpower.on { color: var(--luna-list-color-text-row); }
+    .colhead .gpower.live { padding: 0 3px; border-radius: 2px; background: var(--luna-list-tools-field); line-height: 13px; }
+    .colhead .gpower.live.on { background: var(--luna-list-tools-toggle-selected); }
+    .colhead .gpower.live:hover { color: var(--luna-list-tools-text-hover); }
     #grid th.col.off .gname, #grid th.col.off .gcount, #grid th.col.off .gchip { opacity: 0.4; }
     /* Links: a narrow field of four stacked segments, the kit's two-way toggle turned on its side. */
     .links { display: grid; grid-template-rows: repeat(4, 14px); gap: 1px; padding: 2px; background: var(--luna-list-tools-field); border: var(--stroke); border-radius: var(--luna-list-tools-radius); }
@@ -130,8 +216,15 @@
     .links button:hover { opacity: 1; color: var(--luna-list-tools-text-hover); }
     .links button[aria-pressed="true"] { background: var(--luna-list-tools-toggle-selected); color: var(--luna-list-tools-text-hover); opacity: 1; }
     .links button:focus { outline-offset: -1px; }
+    /* Hide and Focus: two small toggles under the links. */
+    .gview { display: flex; flex-direction: column; gap: 2px; }
+    .gview button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 16px; border-radius: var(--luna-list-tools-toggle-radius); color: var(--luna-list-tools-text); opacity: 0.55; }
+    .gview button svg { width: 12px; height: 12px; }
+    .gview button:hover:not(:disabled) { opacity: 1; color: var(--luna-list-tools-text-hover); }
+    .gview button[aria-pressed="true"] { background: var(--luna-list-tools-toggle-selected); color: var(--luna-list-tools-text-hover); opacity: 1; }
+    .gview button:disabled { opacity: 0.2; cursor: default; }
 
-    #grid td.rowhead { position: sticky; left: 0; z-index: 1; height: var(--row); max-width: 320px; padding-right: var(--luna-list-size-cell-padding-right); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--luna-list-color-list-body); border-right: var(--stroke); cursor: default; }
+    #grid td.rowhead { position: sticky; left: 0; z-index: 1; height: var(--row); width: var(--names); min-width: var(--names); max-width: var(--names); padding-right: var(--luna-list-size-cell-padding-right); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--luna-list-color-list-body); border-right: var(--stroke); cursor: default; }
     #grid tr.sel td { background: var(--luna-list-color-selected-row); }
     #grid tr.folder td.rowhead { color: var(--luna-list-color-text-header); }
     .rh { display: flex; align-items: center; height: var(--row); min-width: 0; }
@@ -220,13 +313,14 @@
     textarea.out { display: block; width: 100%; height: 220px; margin-top: 8px; padding: 6px 8px; background: var(--luna-list-color-search-field); color: var(--luna-list-color-text-detail); border: var(--stroke); border-radius: var(--luna-list-size-radius); font: 400 11px Menlo, monospace; resize: vertical; }
   </style>
 </head>
-<body>
+<body data-view="grid">
   <div id="app">
     <div class="tools" role="group" aria-label="Group tools">
       <div class="cluster">
         <button type="button" class="pbtn" id="newGroup" title="Make a group from the selected tracks (here or in LUNA)"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="currentColor" stroke-width="2" fill="none"/></svg><span>Group</span></button>
       </div>
       <div class="search"><input id="filter" type="search" aria-label="Filter rows by name, folder or category" title="Filter by name, folder or category" autocomplete="off" spellcheck="false"></div>
+      <button type="button" class="tbtn warn" id="warnBtn" aria-pressed="false" title="Overlap warnings"><svg viewBox="0 0 13 12" aria-hidden="true"><path d="M6.5 0.5 12.6 11.5H0.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6.5 4.2v3.6M6.5 9v1" stroke="currentColor" stroke-width="1.3"/></svg><span id="warnCount">0</span></button>
       <button type="button" class="tbtn" id="more" aria-label="More" title="More" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 16 4" aria-hidden="true"><circle cx="2" cy="2" r="2" fill="currentColor"/><circle cx="8" cy="2" r="2" fill="currentColor"/><circle cx="14" cy="2" r="2" fill="currentColor"/></svg></button>
     </div>
     <div id="message" role="status" aria-live="polite"></div>
@@ -245,6 +339,29 @@
         </div>
         <div class="actions"><button type="button" class="abtn" id="newCreate">Create</button><button type="button" class="abtn" id="newCancel">Cancel</button></div>
       </div>
+      <div class="footer" id="rulesPanel" role="group" aria-labelledby="rulesHeading" hidden>
+        <div class="fhead" id="rulesHeading">Smart group</div>
+        <div class="frows">
+          <div class="frow" id="ruleNameRow"><label for="ruleName">Name</label><input class="field" id="ruleName" type="text" spellcheck="false" autocomplete="off"></div>
+          <div class="frow" id="ruleLinksRow"><span id="ruleLinksLabel">Links</span><div class="toggle" id="ruleLinks" role="group" aria-labelledby="ruleLinksLabel"></div></div>
+          <div class="frow"><span id="tplLabel">Start from</span><div class="chips" id="tplChips" role="group" aria-labelledby="tplLabel"></div></div>
+          <div id="ruleList"></div>
+          <div class="frow"><span></span><div><button type="button" class="tbtn" id="ruleAdd">+ Or another rule</button></div></div>
+          <div class="frow"><span>Updates</span><label class="check" style="margin:0"><input type="checkbox" id="ruleAuto"> Update by itself when tracks change</label></div>
+          <div class="frow"><span>Preview</span><div id="rulePreview" role="status" aria-live="polite"></div></div>
+        </div>
+        <div class="actions"><button type="button" class="abtn" id="ruleSave">Save</button><button type="button" class="abtn" id="ruleCancel">Cancel</button><button type="button" class="abtn" id="ruleTemplate">Save as template…</button></div>
+      </div>
+      <div class="footer" id="foldersPanel" role="group" aria-labelledby="foldersHeading" hidden>
+        <div class="fhead" id="foldersHeading">Groups from folders</div>
+        <div class="frows">
+          <div id="folderList" role="group" aria-label="Folders"></div>
+          <div class="frow"><span id="folderNamesLabel">Group names</span><div class="fnames"><div class="toggle" id="folderNames" role="group" aria-labelledby="folderNamesLabel" aria-describedby="folderNamesHint"><button type="button" data-v="short">Folder name</button><button type="button" data-v="full">With parent folders</button></div><span class="detail" id="folderNamesHint">e.g. BGVs / Vocals BGVs</span></div></div>
+          <div class="frow"><span id="folderLinksLabel">Links</span><div class="toggle" id="folderLinks" role="group" aria-labelledby="folderLinksLabel"></div></div>
+          <div class="frow"><span>Sync</span><label class="check" style="margin:0"><input type="checkbox" id="keepInSync"> Keep in sync: tracks moved into a folder join its group, tracks moved out leave it</label></div>
+        </div>
+        <div class="actions"><button type="button" class="abtn" id="foldersMake">Make groups</button><button type="button" class="abtn" id="foldersCancel">Cancel</button><span class="detail" id="foldersWho" style="align-self:center"></span></div>
+      </div>
     </section>
 
     <section class="view" id="view-settings" aria-labelledby="settingsHeading" hidden>
@@ -257,13 +374,17 @@
           <h3 id="defaultLinksLabel">New groups: default links</h3>
           <div class="toggle" id="defaultLinks" role="group" aria-labelledby="defaultLinksLabel"></div>
 
+          <h3>Group colors</h3>
+          <label class="check"><input type="checkbox" id="folderColors"> Use the color of the folder a group is built from or named after</label>
+          <p class="note">Only for groups you haven't given a color. A color picked in a group's menu always wins.</p>
+
           <h3>Renaming and links</h3>
           <label class="check"><input type="checkbox" id="allowRecreate"> If LUNA won't rename a group or change its links in place, delete it and make it again</label>
           <p class="note">The group keeps its members, links and place in the list. It takes two undo steps instead of one.</p>
 
-          <h3>Auto Sort</h3>
-          <div id="asStatus">Auto Sort data: …</div>
-          <p class="note">When Auto Sort has sorted this session, its categories and subtypes are used for the grid's tags and for groups by rule. Group Manager only reads them.</p>
+          <h3>Session Prep</h3>
+          <div id="asStatus">Session Prep data: …</div>
+          <p class="note">When Session Prep (formerly Auto Sort) has sorted this session, its categories and subtypes are used for the grid's tags and for groups by rule. Group Manager only reads them.</p>
 
           <button type="button" class="disclose" id="troubleToggle" aria-expanded="false" aria-controls="trouble"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M0 1.5h8L4 7z" fill="currentColor"/></svg>Troubleshooting</button>
           <div id="trouble" hidden>
@@ -281,6 +402,15 @@
               <li>How LUNA switches a group on or off. <button type="button" class="tbtn" id="listCommands">List commands</button><span class="note">Lists the commands LUNA offers on the edit contexts, the session and the group picked in check 2. Changes nothing.</span></li>
               <li>Escapes. <button type="button" class="tbtn" id="checkEscapes">Run check 5</button><span class="note">Renames the group picked in check 2 to a name with a quote and a backslash, reads back what LUNA stored, then puts the name back. Two undo steps. Doesn't touch which groups are on.</span></li>
               <li>Describe what might switch groups. <button type="button" class="tbtn" id="describeOnOff">Describe</button><span class="note">Reads the force_enable_check command, the selection_groups and groups_suspended properties, and the group picked in check 2. Changes nothing.</span></li>
+              <li>Switch groups with a hand-made line (experiment). Uses the group picked in check 2. Try it on a copy of a session.
+                <div class="srow">
+                  <button type="button" class="tbtn" id="onoff1">Step 1: name test</button>
+                  <button type="button" class="tbtn" id="onoff2" disabled>Step 2: rewrite list</button>
+                  <button type="button" class="tbtn" id="onoff3" disabled>Step 3: switch group</button>
+                  <button type="button" class="tbtn" id="onoffUse" disabled>Use for header switches</button>
+                </div>
+                <span class="note">Step 1 renames the group to its name plus "q" with a hand-made line and back (two undo steps); it unlocks step 2 only if LUNA keeps the quotes as sent. Step 2 writes LUNA's list of groups that are on back unchanged; if it goes wrong, every group switches off and you switch them back on in LUNA. Step 3 switches the group off, or on if it's off. Steps 2 and 3 aren't undo steps (switching a group never is in LUNA).</span></li>
+              <li>Watch LUNA hide a track. <button type="button" class="tbtn" id="recordHide">Record for 10 s</button><span class="note">Click it, then hide a track in LUNA and show it again within 10 seconds. Lists what LUNA changes, so Hide group and Solo focus can do the same. Changes nothing.</span></li>
               <li>Watch LUNA switch a group. <button type="button" class="tbtn" id="recordChanges">Record for 10 s</button><span class="note">Click it, then switch a group off (and on) in LUNA within 10 seconds. Lists every change LUNA sends. Changes nothing.</span></li>
             </ol>
             <textarea class="out" id="out" readonly spellcheck="false" aria-label="Troubleshooting output"></textarea>
@@ -303,6 +433,8 @@
   <script src="vendor/luna.global.js"></script>
   <script src="facts.js"></script>
   <script src="groups.js"></script>
+  <script src="moves.js"></script>
+  <script src="smart.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

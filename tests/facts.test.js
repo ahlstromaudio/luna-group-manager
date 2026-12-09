@@ -49,14 +49,14 @@ describe("Auto Sort's data", () => {
     expect(as.status).toBe('found');
     expect(as.lastRun).toMatchObject({ schema: 1, preset: 'Mix Template', trackIds: ['kick', 'bgv1', 'audio12'] });
     expect(as.tracks.kick).toMatchObject({ category: 'drums', subtype: 'Kick', dest: 'Music/Drums' });
-    expect(F.autoSortStatusText(as)).toBe('Auto Sort data: found (schema 1)');
+    expect(F.autoSortStatusText(as)).toBe('Session Prep data: found');
   });
 
   it('runs without it, with no error', async () => {
     const { session } = await mixSession({ autoSort: null });
     const as = await F.readAutoSort(session);
     expect(as).toEqual({ status: 'none', schema: null, lastRun: null, tracks: {} });
-    expect(F.autoSortStatusText(as)).toBe('Auto Sort data: not found');
+    expect(F.autoSortStatusText(as)).toBe('Session Prep data: not found');
   });
 
   it('ignores an unsupported schema', async () => {
@@ -64,7 +64,7 @@ describe("Auto Sort's data", () => {
     const as = await F.readAutoSort(session);
     expect(as.status).toBe('unsupported');
     expect(as.tracks).toEqual({});
-    expect(F.autoSortStatusText(as)).toBe('Auto Sort data: unsupported version (schema 2)');
+    expect(F.autoSortStatusText(as)).toBe('Session Prep data: unsupported version (schema 2)');
     const facts = F.allFacts(session, { autoSort: as });
     expect(facts.get('audio12').factsSource).toBe('luna'); // Auto Sort's "keys" is not used
   });

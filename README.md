@@ -32,7 +32,8 @@ The plan is in [GROUP-MANAGER-SPEC.md](GROUP-MANAGER-SPEC.md). Version 0.1 cover
   inside it; Option-click to add the folder bus itself.
 - **Category tags.** Each track shows its category: green from Auto Sort, ochre from LUNA's
   instrument detection, grey from the name.
-- **Group headers.** Name, member count, whether the group is on in LUNA, and the Edit /
+- **Group headers.** Name, member count, whether the group is on in LUNA (switchable from
+  the header once turned on in Settings > Troubleshooting), and the Edit /
   Mix / Plugin / Send links. Click a link letter to switch it. Click the header to rename,
   change links or color, add or remove the selection, select members, move or delete (it
   asks first). Drag headers to reorder.
@@ -46,14 +47,35 @@ The plan is in [GROUP-MANAGER-SPEC.md](GROUP-MANAGER-SPEC.md). Version 0.1 cover
   (the luna style's list window pattern): its surfaces, type, top tools, tools footer and menu.
   Headers, links, menus and the dialog work from the keyboard.
 
-Coming next: what moves when you touch a grouped track and warnings about overlapping groups,
-then groups from folders, smart groups, group trim and switches, copying plugins across a
-group, group sets and quick link.
+- **What moves.** Select a track and see everything that moves with it, per link: a line
+  above the grid (how many tracks, through which groups) and colored E/M/P/S badges on each
+  row. It's LUNA's own answer, so it counts selection grouping, groups that are off and
+  suspended groups.
+- **Overlap warnings.** A ⚠ count in the toolbar lists tracks in two groups that share a link
+  (and how many tracks moving one reaches), Mix groups holding a folder and what's inside it (heard
+  twice: on the track and the folder bus), and empty groups. Show jumps to each in the grid.
+
+- **Groups from folders.** ••• > Groups from folders: tick folders (those holding tracks are
+  ticked), pick links and group names (folder name, or with parent folders: `BGVs` or `Vocals BGVs`), and make them in one undo step. A
+  group of the same name gets only what it's missing.
+- **Smart groups.** With Keep in sync on, a folder's group follows its folder: tracks moved in
+  join it, tracks moved out leave it, a few seconds after you stop moving things (never during
+  playback; one undo step each time). Smart groups show ↻ in the header. Clicking a cell in a
+  smart group pins the track in or out; right-click a pinned cell to let the folder decide
+  again. The group's menu has Update now, Update by itself and Make it a plain group.
+
+- **Rules and templates.** Make any group smart (its menu > Make smart…) or start a new one
+  (••• > New smart group): rules on category, subtype, folder, name words, track color or
+  LUNA's label, with a live preview of who's in and out before you save. Start from a template
+  (Drums, All vocals, BGVs, Guitars, Keys and synths) or save your own for every session.
+
+Coming next: group trim and switches, copying plugins across a group, group sets and quick link.
 
 ## How it was checked
 
-- **77 tests** run against the SDK's mock engine (`npm test`), covering the grid model,
-  membership changes, rename and links, colors, and the facts layer.
+- **87 tests** run against the SDK's mock engine (`npm test`), covering the grid model,
+  membership changes, rename and links, colors, what moves, overlap warnings and the facts
+  layer.
 - **Checks in real LUNA.** Settings > Troubleshooting has tools that ask LUNA questions the
   SDK's documentation doesn't answer: whether group commands undo as one step inside a
   transaction, whether a group can be renamed in place, where LUNA keeps which groups are on,
@@ -67,9 +89,12 @@ Some things learned that way:
 - When a group is deleted and made again with the same id, the SDK's cache keeps the old
   one's properties. Group Manager re-reads it.
 - LUNA keeps the escape characters in text that an Add On writes (`a"b` is stored as
-  `a\"b`). That makes LUNA's list of groups that are on impossible to write from an Add On,
-  so the on/off state is shown read-only, and group names with quotes or backslashes are
-  refused. A report to UA is drafted in [docs/ua-feedback-draft.md](docs/ua-feedback-draft.md).
+  `a\"b`): it drops the first and last character of the value and keeps the rest. Through the
+  SDK that makes LUNA's list of groups that are on impossible to write, and group names with
+  quotes or backslashes are refused. Group Manager switches groups anyway by adjusting that
+  one outgoing line itself (a placeholder swapped for the unescaped text as it leaves the
+  page), tested step by step in LUNA before it was used. A report to UA is drafted in
+  [docs/ua-feedback-draft.md](docs/ua-feedback-draft.md).
 
 ## Build from source
 
@@ -88,6 +113,7 @@ npx ua-builder pack       # build luna-group-manager.lunaaddon
 | File | What it is |
 | --- | --- |
 | `facts.js` | Track facts with no page code: categories, subtypes, folder paths, reading Auto Sort's data |
+| `moves.js` | What moves and overlap warnings, with no page code |
 | `groups.js` | Groups with no page code: the grid model, membership, create, rename and links, order, colors, the LUNA checks |
 | `main.js`, `index.html` | The window: grid, settings, menus, dialogs, troubleshooting |
 | `tests/` | Vitest tests and the mock session they run against |
