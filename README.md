@@ -24,7 +24,7 @@ track categories; otherwise it uses LUNA's instrument detection and the track na
 The plan is in [GROUP-MANAGER-SPEC.md](GROUP-MANAGER-SPEC.md). Version 0.1 covers milestones
 1 and 2 of 7.
 
-## What's in 0.1
+## What it does
 
 - **Membership grid.** Tracks and buses down the side (folders open and close), groups
   across the top. Click a cell to add or remove a track. Drag down a column to change
@@ -48,8 +48,8 @@ The plan is in [GROUP-MANAGER-SPEC.md](GROUP-MANAGER-SPEC.md). Version 0.1 cover
   Headers, links, menus and the dialog work from the keyboard.
 
 - **What moves.** Select a track and see everything that moves with it, per link: a line
-  above the grid (how many tracks, through which groups) and colored E/M/P/S badges on each
-  row. It's LUNA's own answer, so it counts selection grouping, groups that are off and
+  in the grid's corner (how many tracks, through which groups) and a tint on each row that
+  moves; its tooltip names the links. It's LUNA's own answer, so it counts selection grouping, groups that are off and
   suspended groups.
 - **Overlap warnings.** A ⚠ count in the toolbar lists tracks in two groups that share a link
   (and how many tracks moving one reaches), Mix groups holding a folder and what's inside it (heard
@@ -69,13 +69,19 @@ The plan is in [GROUP-MANAGER-SPEC.md](GROUP-MANAGER-SPEC.md). Version 0.1 cover
   LUNA's label, with a live preview of who's in and out before you save. Start from a template
   (Drums, All vocals, BGVs, Guitars, Keys and synths) or save your own for every session.
 
+- **Presets from templates.** Open your mix template, then ••• > Build preset from template:
+  every folder becomes a smart group (untick any), with its links and color. When
+  [Session Prep](https://github.com/ahlstromaudio/session-prep)'s New Mix makes a mix from that
+  template, its groups are made by themselves once the stems are sorted. Any preset can also be
+  applied by hand in Settings. Needs a Session Prep version that records the template.
+
 Coming next: group trim and switches, copying plugins across a group, group sets and quick link.
 
 ## How it was checked
 
-- **87 tests** run against the SDK's mock engine (`npm test`), covering the grid model,
-  membership changes, rename and links, colors, what moves, overlap warnings and the facts
-  layer.
+- **148 tests** run against the SDK's mock engine (`npm test`), covering the grid model,
+  membership changes, rename and links, colors, what moves, overlap warnings, smart
+  groups, presets and the facts layer.
 - **Checks in real LUNA.** Settings > Troubleshooting has tools that ask LUNA questions the
   SDK's documentation doesn't answer: whether group commands undo as one step inside a
   transaction, whether a group can be renamed in place, where LUNA keeps which groups are on,

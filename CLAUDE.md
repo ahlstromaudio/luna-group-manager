@@ -5,7 +5,7 @@ A LUNA Add On for building, checking and using mix groups. Separate from Auto So
 UA's LUNA Builder SDK (`@uaudio/luna-builder-sdk` 3.1.2 Update 2). Plan: `GROUP-MANAGER-SPEC.md`
 (section numbers below refer to it).
 
-Current version: **0.2.0** (2026-12-09): milestones 3, 4a and 4b, the backlog below. 0.1.1
+Current version: **0.3.0** (2026-12-09): presets from templates. 0.2.0 (2026-12-09): milestones 3, 4a and 4b, the backlog below. 0.1.1
 (2026-12-04): the ui-kit look. 0.1.0 (2026-12-03): milestones 1 and 2.
 - **Milestone 1 built.** Checks 1 to 4 run in LUNA on 2026-12-03 (answers below).
 - **Milestone 2 built** and first tried in LUNA. Rename fell back to recreate (as expected);
@@ -32,7 +32,10 @@ Current version: **0.2.0** (2026-12-09): milestones 3, 4a and 4b, the backlog be
   group, group menu > Make smart… / Edit rules…) with a live preview, built-in templates and
   your own (`settings.templates`, in LUNA's preferences).
 
-**Next:** milestone 5 (strips: group trim, mute, solo) or backlog 8 (preset from template).
+- **Presets from templates built** (2026-12-09, backlog 8, spec 7.4) and **working in LUNA**. Needs the
+  matching Session Prep change (`rememberTemplate`, `markMixDone`).
+
+**Next:** milestone 5 (strips: group trim, mute, solo).
 Report the text-value bug (verify 4b, check 5) to UA.
 
 ## Backlog (the user's notes, 2026-12-08; to talk through before building)
@@ -72,9 +75,7 @@ Built 2026-12-08 (mock only), the user's answers in brackets:
 - **Group colors from folders** (Settings, `settings.folderColors`, default on): a group with no
   picked color takes the color of its folder (`S.folderColorFor`: a smart group with one folder
   rule, else a folder named like the group, short or with parents).
-8. Build preset from template: every folder becomes a smart group with only a folder rule.
-   Presets tied to the session template, like Session Prep's; read which template Session
-   Prep used to pick the preset.
+8. **Build preset from template**: built 2026-12-09, see Presets below. [Applied automatically]
 
 ## First-time setup
 
@@ -108,12 +109,13 @@ A wait that returns true once started reads the result before the script finishe
 | `facts.js` | `GMFacts`, no DOM: category ids (Auto Sort's), `INSTRUMENT_MAP`, name and subtype rules, `folderPath`, the Auto Sort reader (`readAutoSort`, `watchAutoSort`), `channelFacts`/`allFacts`, `createQuietTimer` (for spec 3.2, not wired yet) |
 | `moves.js` | `GMMoves`, no DOM: `whatMoves` (LUNA's `affectedTracks` per link, else the same rule worked out locally), `describe` (the moves line), `overlaps` (shared links, folder + its contents, empty groups) |
 | `smart.js` | `GMSmart`, no DOM: smart group definitions (storage), rule matching, `wantedMembers`, plans and `applyPlans` (one transaction), pins, groups from folders (`folderChoices`, `makeGroupsFromFolders`), `factsKey` for the updater |
+| `presets.js` | `GMPresets`, no DOM: presets from session templates: the stored list, building, planning and applying, Session Prep's `newMix` record, when to apply by itself |
 | `groups.js` | `GMGroups`, no DOM: grid rows and columns, cell states, membership plans, create, rename/links (raw set, else recreate), reorder, group colors, raw dumps, checks 1 and 2 |
 | `main.js` | The window: Grid and Settings tabs, painting, header menu, dialogs, selection sync, troubleshooting |
 | `index.html` | Layout and styles: the LUNA look from UA's ui-kit (luna style, list window pattern), every value from `vendor/ua-ui-kit/list-window-tokens.css` |
 | `tests/helpers.js` | Sets the `Luna` global, loads the logic files, connects the mix fixture |
 | `tests/fixtures/mix.js` | Mix-template session: nested folders, 5 groups (an overlap on Mix, an empty one), LUNA labels on 3 tracks, Auto Sort data. `autoSort` option: `'schema1'` (default), `'categories'`, `'schema2'`, `null` |
-| `tests/facts.test.js`, `tests/groups.test.js`, `tests/moves.test.js`, `tests/onoff.test.js`, `tests/smart.test.js`, `tests/session.test.js`, `tests/hide.test.js` | 130 tests |
+| `tests/facts.test.js`, `tests/groups.test.js`, `tests/moves.test.js`, `tests/onoff.test.js`, `tests/smart.test.js`, `tests/session.test.js`, `tests/hide.test.js`, `tests/presets.test.js` | 148 tests |
 
 Classic `<script>` globals and a vendored `vendor/luna.global.js`, like Auto Sort.
 
@@ -225,6 +227,23 @@ picked; subfolders per folder; group names "Folder name" (`BGVs`) or "With paren
 Keep in sync (`settings.keepInSync`). One transaction "Groups from folders". A group with the
 same name gets only the missing members; when it becomes smart, what it held outside the folder
 is pinned in, so syncing never drops it. Folder names with `"`, `\` or line breaks are skipped.
+
+**Presets** (spec 7.4, `presets.js`). Stored in LUNA's preferences, key `presets`:
+`{ presets: [{ name, groups: [{ name, links, color, rules }] }], byTemplate: { uid: name } }`
+(template package uids without dashes; the name is the identity). `changePresets` starts from what
+LUNA holds, so two pages don't overwrite each other's list.
+- Build panel (`#presetPanel`, `P.presetChoices`): every folder ticked, direct tracks only; a folder
+  that already has a group gives its links, picked color and (if smart in another way) rules.
+  Non-folder smart groups are offered too; plain groups aren't.
+- Apply (`P.applyPreset`): one transaction "Group preset", then links of taken-over groups (an undo
+  step each, raw sets), definitions and colors. Same-named groups are taken over, extras of plain
+  ones pinned in.
+- By itself (`autoApplyPreset`, `settings.autoPreset`): Session Prep writes record `newMix`
+  (`templateUid`, `templateName`, then `at` when the run is over) in `com.ahlstromaudio.auto_sort`.
+  `P.autoPreset` decides: `at` under an hour old, not the template itself, and `at` not equal to the
+  mark in session storage `com.ahlstromaudio.group_manager.preset`. The mark is written before
+  applying, so the window and editor pages don't both do it; a failure isn't retried.
+- An empty smart group that updates by itself is no longer an overlap warning.
 
 ## SDK facts learned the hard way
 
@@ -364,6 +383,8 @@ Settings > Troubleshooting has the tools. Record each answer here.
     one undo step), New smart group from a template (one undo step, group on), a saved template
     showing up after restarting LUNA (preferences). Also working: folder rows hide when the folder
     is a member, the empty-space click clears LUNA's selection, header drag to reorder.
+14. Presets in LUNA: **work** (2026-12-09, the user's test): built from the template, then applied
+    by itself after a New Mix from it.
 
 Also to try in LUNA for milestone 2: painting with a real pointer, header drag and drop in
 LUNA's web view (the menu has Move left / Move right as a fallback), selection sync both ways

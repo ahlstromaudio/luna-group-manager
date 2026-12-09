@@ -9,6 +9,7 @@ const G = GMGroups;
 const M = GMMoves;
 const F = GMFacts;
 const S = GMSmart;
+const P = GMPresets;
 
 let luna;
 let session;
@@ -52,7 +53,7 @@ function paintMessage() {
 
 // groupSwitch: header switches write LUNA's on/off list; on only after the experiment worked.
 // folderNames and keepInSync: the Groups from folders panel's last choices.
-const DEFAULT_SETTINGS = { syncSelection: true, defaultLinks: ['edit', 'mix'], allowRecreate: true, groupSwitch: false, showMoves: true, folderNames: 'short', keepInSync: true, templates: [], folderColors: true };
+const DEFAULT_SETTINGS = { syncSelection: true, defaultLinks: ['edit', 'mix'], allowRecreate: true, groupSwitch: false, showMoves: true, folderNames: 'short', keepInSync: true, templates: [], folderColors: true, autoPreset: true };
 let settings = { ...DEFAULT_SETTINGS };
 
 function normalizeSettings(s) {
@@ -66,6 +67,7 @@ function normalizeSettings(s) {
   out.folderNames = out.folderNames === 'full' ? 'full' : 'short';
   out.keepInSync = out.keepInSync !== false;
   out.folderColors = out.folderColors !== false;
+  out.autoPreset = out.autoPreset !== false;
   out.templates = S.normalizeTemplates(out.templates);
   return out;
 }
@@ -117,6 +119,11 @@ function bindSettingsControls() {
     saveSettings();
     render();
   };
+  $('autoPreset').checked = settings.autoPreset;
+  $('autoPreset').onchange = () => {
+    settings.autoPreset = $('autoPreset').checked;
+    saveSettings();
+  };
   $('allowRecreate').checked = settings.allowRecreate;
   $('allowRecreate').onchange = () => {
     settings.allowRecreate = $('allowRecreate').checked;
@@ -152,6 +159,7 @@ function showView(name) {
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== `view-${name}`;
   if (name === 'settings') {
     renderSettings();
+    refreshPresets();
     $('settingsDone').focus();
   } else $('more').focus();
 }
@@ -746,7 +754,7 @@ let warnedGroups = new Set();
 let pendingShow = null;
 
 function updateWarnings() {
-  warnings = session ? M.overlaps(session, { tree: cache.tree }) : [];
+  warnings = session ? M.overlaps(session, { tree: cache.tree, smart: smartDefs }) : [];
   const key = warnings.map((w) => `${w.key}=${w.text}`).join('|');
   if (key === warningsKey) return;
   warningsKey = key;
@@ -981,6 +989,7 @@ function openNewPanel() {
   if (!session) return;
   $('foldersPanel').hidden = true;
   $('rulesPanel').hidden = true;
+  $('presetPanel').hidden = true;
   const { ids, from } = selectionForGroup();
   newIds = ids;
   $('newName').value = G.suggestName(session, ids, cache.tree ?? undefined);
@@ -1211,6 +1220,9 @@ function openMoreMenu() {
         render();
       }).disabled = !inGrid || !session;
       item('Groups from folders…', openFoldersPanel).disabled = !inGrid || !session;
+      item('Build preset from template…', openPresetPanel).disabled = !inGrid || !session;
+      const mine = session ? P.presetFor(presetStore, sessionTemplate()) : null;
+      if (mine) item(`Apply preset ${mine.name}…`, () => applyPresetByHand(mine.name));
       item('New smart group…', () => openRulesPanel()).disabled = !inGrid || !session;
       const smartCount = Object.keys(smartDefs).filter((id) => session?.groups.byId(id)).length;
       item(`Update smart groups now (${smartCount})`, () => updateSmart({ manual: true })).disabled = !session || !smartCount;
@@ -1242,6 +1254,7 @@ document.addEventListener('keydown', (e) => {
   else if (!$('newPanel').hidden && $('newPanel').contains(document.activeElement)) closeNewPanel();
   else if (!$('foldersPanel').hidden && $('foldersPanel').contains(document.activeElement)) closeFoldersPanel();
   else if (!$('rulesPanel').hidden && $('rulesPanel').contains(document.activeElement)) closeRulesPanel();
+  else if (!$('presetPanel').hidden && $('presetPanel').contains(document.activeElement)) closePresetPanel();
   else if (viewing('settings')) showView('grid');
   else return;
   e.preventDefault();
@@ -1725,6 +1738,7 @@ function openRulesPanel(gid = null) {
   if (!session) return;
   $('newPanel').hidden = true;
   $('foldersPanel').hidden = true;
+  $('presetPanel').hidden = true;
   const group = gid ? session.groups.byId(gid) : null;
   const def = gid ? smartDefs[gid] : null;
   editor = { gid, rules: def ? def.rules.map((r) => structuredClone(r)) : [{}], tplName: null };
@@ -2032,6 +2046,7 @@ function openFoldersPanel() {
   if (!session) return;
   $('newPanel').hidden = true;
   $('rulesPanel').hidden = true;
+  $('presetPanel').hidden = true;
   folderPicks = new Map();
   fillLinkToggle($('folderLinks'), settings.defaultLinks);
   $('keepInSync').checked = settings.keepInSync;
@@ -2133,6 +2148,391 @@ async function makeFromFolders() {
     $('foldersMake').disabled = false;
   }
   render();
+}
+
+// ---- Presets from session templates (spec 7.4) ---------------------------------------------------------
+
+let presetStore = P.normalizeStore(null); // { presets, byTemplate }, in LUNA's preferences
+let templates = []; // LUNA's session templates: [{ uid, name }]
+let mixInfo = { templateUid: null, templateName: null, at: null }; // what Session Prep recorded here
+let presetBusy = false;
+let presetAgain = false; // New Mix finished while something else was going on
+let presetRows = []; // the build panel's choices, each with `pick`
+let presetNameTyped = false;
+
+async function loadPresets() {
+  presetStore = await P.loadStore(luna, ADDON_ID).catch(() => presetStore);
+}
+/** Change the stored list, starting from what LUNA holds now. Throws when it can't be saved. */
+async function changePresets(fn) {
+  const next = fn(await P.loadStore(luna, ADDON_ID));
+  await P.saveStore(luna, ADDON_ID, next);
+  presetStore = next;
+}
+async function loadTemplates() {
+  const rows = await luna.workspace.templates().catch(() => []);
+  templates = rows.map((r) => ({ uid: P.uidKey(r.uid), name: r.name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+const templateName = (uid) => templates.find((t) => t.uid === P.uidKey(uid))?.name ?? null;
+
+/** The template this session is, or was made from (as far as anyone recorded it). -> uid | null */
+function sessionTemplate() {
+  const own = P.uidKey(session?.sessionPackageUid.value);
+  if (own && templates.some((t) => t.uid === own)) return own;
+  return mixInfo.templateUid ? P.uidKey(mixInfo.templateUid) : null;
+}
+
+/** Template choices for a menu: none, LUNA's templates, and `uid` even when LUNA doesn't list it. */
+function fillTemplates(sel, uid) {
+  sel.replaceChildren(new Option('No template', ''));
+  for (const t of templates) sel.appendChild(new Option(t.name, t.uid));
+  if (uid && !templates.some((t) => t.uid === uid)) sel.appendChild(new Option(uid === P.uidKey(mixInfo.templateUid) && mixInfo.templateName ? mixInfo.templateName : 'A template LUNA can\'t find', uid));
+  sel.value = uid ?? '';
+}
+
+async function openPresetPanel() {
+  if (!session) return;
+  const s = session;
+  await Promise.all([loadTemplates(), loadPresets()]);
+  if (s !== session) return;
+  for (const id of ['newPanel', 'rulesPanel', 'foldersPanel']) $(id).hidden = true;
+  const uid = sessionTemplate();
+  fillTemplates($('presetTemplate'), uid);
+  presetNameTyped = false;
+  suggestPresetName();
+  presetRows = [];
+  fillPresetList({ fresh: true });
+  $('presetPanel').hidden = false;
+  $('presetName').focus();
+}
+
+function suggestPresetName() {
+  if (presetNameTyped) return;
+  const uid = $('presetTemplate').value;
+  $('presetName').value = P.presetFor(presetStore, uid)?.name ?? (uid ? $('presetTemplate').selectedOptions[0].textContent : session.name.value ?? '');
+  countPreset();
+}
+
+function closePresetPanel() {
+  $('presetPanel').hidden = true;
+  $('more').focus();
+}
+
+/** Read the session's folders again, keeping ticks, links and subfolders already changed. */
+function fillPresetList({ fresh = false } = {}) {
+  const was = new Map(fresh ? [] : presetRows.map((c) => [c.key, c]));
+  presetRows = P.presetChoices(session, { defs: smartDefs, colors, nameStyle: settings.folderNames, defaultLinks: settings.defaultLinks }).map((c) => {
+    const old = was.get(c.key);
+    return { ...c, pick: old?.pick ?? true, links: old?.links ?? c.links, below: old?.below ?? c.below };
+  });
+  for (const b of $('presetNames').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === settings.folderNames));
+  const box = $('presetList');
+  box.replaceChildren();
+  if (!presetRows.length) {
+    const d = document.createElement('div');
+    d.className = 'fl detail';
+    d.textContent = 'This session has no folders or smart groups.';
+    box.appendChild(d);
+  }
+  for (const c of presetRows) box.appendChild(presetRow(c));
+  countPreset();
+}
+
+function presetRow(c) {
+  const row = document.createElement('div');
+  row.className = 'fl';
+  row.style.paddingLeft = `${c.depth * 16}px`;
+  const lab = document.createElement('label');
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = c.pick;
+  cb.onchange = () => {
+    c.pick = cb.checked;
+    countPreset();
+  };
+  const chip = document.createElement('span');
+  chip.className = 'pchip';
+  chip.style.background = c.color === null ? 'var(--luna-list-tools-field)' : F.hex(c.color);
+  const nm = document.createElement('span');
+  nm.className = 'fname';
+  nm.textContent = c.name;
+  lab.append(cb, chip, nm);
+  const det = document.createElement('span');
+  det.className = 'fdet';
+  const describe = () => {
+    const parts = [];
+    if (c.kind === 'smart') parts.push('smart group');
+    else if (c.groupName !== c.name) parts.push(`group ${c.groupName}`);
+    if (c.rules) parts.push(c.rules.map(S.describeRule).join('; or '));
+    else if (c.hasSubfolders && !c.below && !c.direct) parts.push('only holds folders: stays empty without subfolders');
+    det.textContent = parts.join(' · ');
+    det.title = det.textContent;
+  };
+  describe();
+  row.append(lab, det);
+  if (c.hasSubfolders && !c.rules) {
+    const sub = document.createElement('label');
+    sub.className = 'fsub';
+    sub.title = 'Also take in the tracks in its subfolders';
+    const sb = document.createElement('input');
+    sb.type = 'checkbox';
+    sb.checked = c.below;
+    sb.onchange = () => {
+      c.below = sb.checked;
+      describe();
+    };
+    sub.append(sb, document.createTextNode(' subfolders'));
+    row.appendChild(sub);
+  }
+  const links = document.createElement('div');
+  links.className = 'links flat';
+  links.setAttribute('role', 'group');
+  links.setAttribute('aria-label', `${c.groupName} links`);
+  for (const a of G.ATTRS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = G.LETTER[a];
+    b.title = `${G.ATTR_LABEL[a]} link`;
+    b.setAttribute('aria-label', `${G.ATTR_LABEL[a]} link`);
+    b.setAttribute('aria-pressed', String(c.links.includes(a)));
+    b.onclick = () => {
+      const next = G.toggledLinks(c.links, a);
+      if (!next.length) return say('A group needs at least one link.', 'warn');
+      c.links = next;
+      b.setAttribute('aria-pressed', String(next.includes(a)));
+    };
+    links.appendChild(b);
+  }
+  row.appendChild(links);
+  return row;
+}
+
+function countPreset() {
+  const n = presetRows.filter((c) => c.pick).length;
+  const name = $('presetName').value.trim();
+  const replaces = name && P.find(presetStore, name);
+  $('presetWho').textContent = `${n ? plural(n, 'group') : 'No groups picked'}${replaces ? ` · replaces the preset ${replaces.name}` : ''}`;
+  $('presetSave').disabled = !n || !name;
+}
+
+function pickAllPresets(on) {
+  for (const c of presetRows) c.pick = on;
+  for (const cb of $('presetList').querySelectorAll('.fl > label:first-child input')) cb.checked = on;
+  countPreset();
+}
+
+async function savePreset() {
+  const name = $('presetName').value.trim();
+  const uid = $('presetTemplate').value || null;
+  $('presetSave').disabled = true;
+  try {
+    const preset = P.buildPreset(name, presetRows.filter((c) => c.pick), Luna.folderTree(session));
+    if (!preset) throw new Error('pick at least one folder');
+    await changePresets((st) => P.putPreset(st, preset, uid));
+    // Built in a mix that was just made: that mix is settled, it's only for the next ones.
+    if (mixInfo.at) await P.writeMark(session, mixInfo.at).catch(() => undefined);
+    closePresetPanel();
+    const where = uid ? `New mixes from ${$('presetTemplate').selectedOptions[0].textContent} ${settings.autoPreset ? 'get it by themselves' : 'can use it (••• > Apply preset)'}.` : 'Apply it from Settings; pick a template there to have new mixes get it.';
+    say(`Saved preset ${preset.name} with ${plural(preset.groups.length, 'group')}. ${where}`, 'ok');
+  } catch (e) {
+    say(`Couldn't save the preset: ${e.message}`, 'err');
+    countPreset();
+  }
+  renderPresets();
+}
+
+function presetReport(name, r) {
+  const parts = [];
+  if (r.made.length) parts.push(`made ${plural(r.made.length, 'group')}`);
+  if (r.updated.length) parts.push(`took over ${r.updated.length}`);
+  if (r.skipped.length) parts.push(`skipped ${r.skipped.map((x) => `${x.name} (${x.reason})`).join(', ')}`);
+  const steps = r.relinked.length ? ` Changed links on ${M.list(r.relinked)} (an undo step each).` : '';
+  return `Preset ${name}: ${parts.join(', ') || 'nothing to do'}.${steps}`;
+}
+
+/** The work of applying, with the smart updater held off meanwhile. */
+async function runPreset(preset) {
+  const s = session;
+  smartBusy = true;
+  try {
+    const tree = Luna.folderTree(s);
+    const defs = await S.loadDefs(s);
+    return await P.applyPreset(luna, s, preset, { tree, facts: F.allFacts(s, { tree, autoSort }), defs, folderColors: settings.folderColors, allowRecreate: settings.allowRecreate });
+  } finally {
+    smartBusy = false;
+    if (s === session) {
+      smartDefs = await S.loadDefs(s).catch(() => smartDefs);
+      colors = await G.loadColors(s).catch(() => colors);
+      warningsKey = null;
+      render();
+    }
+  }
+}
+
+async function applyPresetByHand(name) {
+  const preset = P.find(presetStore, name);
+  if (!session || !preset) return;
+  if (presetBusy || smartBusy) return say('Still updating groups. Try again in a moment.', 'warn');
+  const tree = Luna.folderTree(session);
+  const { jobs, skipped } = P.planPreset(session, preset, { tree, facts: smartFacts(tree), defs: smartDefs });
+  const taken = jobs.filter((j) => j.existing).map((j) => j.existing.name.value);
+  const text = [
+    `Makes ${plural(jobs.length - taken.length, 'smart group')}.`,
+    taken.length ? `Takes over ${M.list(taken)}: rules, links and color from the preset; extra tracks in plain groups stay.` : '',
+    skipped.length ? `Skips ${M.list(skipped.map((x) => x.name))} (no matching folder here).` : '',
+  ].filter(Boolean).join(' ');
+  const s = session;
+  if (!jobs.length) return say(`Preset ${preset.name}: none of its folders are in this session.`, 'warn');
+  if (!(await ask(`Apply preset ${preset.name}?`, { text, ok: 'Apply' })) || s !== session) return;
+  presetBusy = true;
+  try {
+    const r = await runPreset(preset);
+    if (s !== session) return;
+    if (mixInfo.at) await P.writeMark(s, mixInfo.at).catch(() => undefined);
+    say(presetReport(preset.name, r), r.skipped.length ? 'warn' : 'ok');
+  } catch (e) {
+    say(`Couldn't apply ${preset.name}: ${e.message}`, 'err');
+  } finally {
+    presetBusy = false;
+    if (presetAgain) autoApplyPreset();
+  }
+}
+
+/**
+ * New Mix finished here (or this session was just bound): apply its template's preset, once. The
+ * mark is written first, so a second Group Manager page (window and editor) leaves it alone.
+ */
+async function autoApplyPreset() {
+  const s = session;
+  if (!s) return;
+  if (presetBusy) {
+    presetAgain = true;
+    return;
+  }
+  presetBusy = true;
+  presetAgain = false;
+  let marked = false;
+  let preset = null;
+  try {
+    const mix = await P.readNewMix(s);
+    if (s !== session) return;
+    mixInfo = mix;
+    if (!mix.at) return;
+    await loadPresets();
+    const pick = async () => P.autoPreset(presetStore, { mix, mark: await P.readMark(s), packageUid: s.sessionPackageUid.value, enabled: settings.autoPreset });
+    if (!(await pick())) return;
+    // Wait for the smart updater and for playback to stop (bindPresets asks again then).
+    for (let i = 0; smartBusy && i < 100; i++) await new Promise((r) => setTimeout(r, 100));
+    if (s !== session || s.transport.playing.value === true) return;
+    await s.buses.membersReady?.();
+    await s.tracks.membersReady?.();
+    preset = await pick();
+    if (!preset || s !== session) return;
+    await P.writeMark(s, mix.at);
+    marked = true;
+    autoSort = await F.readAutoSort(s).catch(() => autoSort);
+    const r = await runPreset(preset);
+    if (s === session) {
+      say(`New mix${mix.templateName ? ` from ${mix.templateName}` : ''}. ${presetReport(preset.name, r)}`, r.skipped.length ? 'warn' : 'ok');
+      clearTimeout(messageTimer); // nobody may be looking yet: it stays until the next message
+    }
+  } catch (e) {
+    // Not tried again by itself (it may be half done): the menu applies it by hand.
+    if (s === session && (marked || preset)) say(`Couldn't apply the template's preset: ${e.message}. Try ••• > Apply preset.`, 'err');
+  } finally {
+    presetBusy = false;
+    if (presetAgain) autoApplyPreset();
+  }
+}
+
+function bindPresets() {
+  keep(P.watchNewMix(session, autoApplyPreset));
+  keep(session.transport.playing.onChange(() => session.transport.playing.value === false && autoApplyPreset()));
+  autoApplyPreset();
+}
+
+/** Settings > Presets: one row per preset with its template, Apply, Rename and Delete. */
+function renderPresets() {
+  $('autoPreset').checked = settings.autoPreset;
+  const box = $('presetRows');
+  box.replaceChildren();
+  if (!presetStore.presets.length) {
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = 'No presets yet. Open your template, then ••• > Build preset from template.';
+    box.appendChild(p);
+  }
+  const change = async (fn, done) => {
+    try {
+      await changePresets(fn);
+      say(done, 'ok');
+    } catch (e) {
+      say(`Couldn't change the preset: ${e.message}`, 'err');
+    }
+    renderPresets();
+  };
+  for (const p of presetStore.presets) {
+    const row = document.createElement('div');
+    row.className = 'prow';
+    const nm = document.createElement('span');
+    nm.className = 'pname';
+    nm.textContent = p.name;
+    nm.title = p.groups.map((g) => `${g.name} (${G.linkLetters(g.links)})`).join('\n');
+    const n = document.createElement('span');
+    n.className = 'detail';
+    n.textContent = plural(p.groups.length, 'group');
+    row.append(nm, n);
+    // A preset can serve several templates; each shows as a button that detaches it.
+    const tpl = document.createElement('div');
+    tpl.className = 'chips';
+    const mine = Object.keys(presetStore.byTemplate).filter((u) => presetStore.byTemplate[u] === p.name);
+    for (const u of mine) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const t = templateName(u) ?? (u === P.uidKey(mixInfo.templateUid) ? mixInfo.templateName : null) ?? 'Missing template';
+      b.textContent = `${t} ×`;
+      b.setAttribute('aria-label', `Detach ${p.name} from ${t}`);
+      b.title = `New mixes from ${t} get this preset. Click to detach.`;
+      b.onclick = () => change((st) => P.attach(st, u, null), `${p.name} is no longer attached to ${t}.`);
+      tpl.appendChild(b);
+    }
+    const free = templates.filter((t) => !mine.includes(t.uid));
+    if (free.length) {
+      const sel = document.createElement('select');
+      sel.className = 'field';
+      sel.setAttribute('aria-label', `Attach ${p.name} to a template`);
+      sel.appendChild(new Option('Attach to template…', ''));
+      for (const t of free) sel.appendChild(new Option(presetStore.byTemplate[t.uid] ? `${t.name} (now ${presetStore.byTemplate[t.uid]})` : t.name, t.uid));
+      sel.onchange = () => sel.value && change((st) => P.attach(st, sel.value, p.name), `${p.name} is attached to ${templateName(sel.value)}.`);
+      tpl.appendChild(sel);
+    }
+    row.appendChild(tpl);
+    const btn = (label, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tbtn';
+      b.textContent = label;
+      b.setAttribute('aria-label', `${label} ${p.name}`);
+      b.onclick = fn;
+      row.appendChild(b);
+      return b;
+    };
+    btn('Apply', () => applyPresetByHand(p.name)).disabled = !session;
+    btn('Rename', async () => {
+      const to = await ask('Rename preset', { input: p.name, ok: 'Rename' });
+      if (to) change((st) => P.renamePreset(st, p.name, to), `Renamed to ${to}.`);
+    });
+    btn('Delete', async () => {
+      if (await ask(`Delete preset ${p.name}?`, { text: 'Groups already made from it stay.', ok: 'Delete' })) change((st) => P.removePreset(st, p.name), `Deleted preset ${p.name}.`);
+    });
+    box.appendChild(row);
+  }
+}
+
+async function refreshPresets() {
+  if (!luna) return renderPresets();
+  await Promise.all([loadTemplates(), loadPresets()]);
+  renderPresets();
 }
 
 // ---- Settings tab and troubleshooting -----------------------------------------------------------------
@@ -2325,6 +2725,7 @@ async function bindSession() {
   anchor = null;
   focusGroup = null;
   autoSort = { status: 'none', tracks: {} };
+  mixInfo = { templateUid: null, templateName: null, at: null };
   moves = null;
   movesKey = '';
   warningsKey = null;
@@ -2341,6 +2742,7 @@ async function bindSession() {
   $('newPanel').hidden = true;
   $('foldersPanel').hidden = true;
   $('rulesPanel').hidden = true;
+  $('presetPanel').hidden = true;
   editor = null;
   session = follower?.current() ?? luna.sessions.current();
   if (!session) {
@@ -2385,6 +2787,7 @@ async function bindSession() {
     keep(session.loaded.onChange(() => session.loaded.value === true && gen === bindGen && bindSession()));
   }
   bindSmartUpdates();
+  bindPresets();
   render();
   renderSettings();
 
@@ -2453,6 +2856,22 @@ function bindControls() {
     if (e.key === 'Enter' && !e.isComposing) saveRulesFlow();
   };
   $('foldersMake').onclick = makeFromFolders;
+  $('presetSave').onclick = savePreset;
+  $('presetCancel').onclick = closePresetPanel;
+  $('presetAll').onclick = () => pickAllPresets(true);
+  $('presetNone').onclick = () => pickAllPresets(false);
+  $('presetTemplate').onchange = suggestPresetName;
+  $('presetName').oninput = () => {
+    presetNameTyped = true;
+    countPreset();
+  };
+  for (const b of $('presetNames').querySelectorAll('button')) {
+    b.onclick = () => {
+      settings.folderNames = b.dataset.v;
+      saveSettings();
+      fillPresetList();
+    };
+  }
   for (const b of $('folderNames').querySelectorAll('button')) {
     b.onclick = () => {
       settings.folderNames = b.dataset.v;
@@ -2498,6 +2917,7 @@ async function connect() {
   }
   Luna.bindShortcuts(luna);
   await loadPreferences();
+  await Promise.all([loadPresets(), loadTemplates()]);
   bindSettingsControls();
   await luna.sessions.ready();
   follower = G.followSession(luna, () => bindSession());

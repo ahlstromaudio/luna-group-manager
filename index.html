@@ -164,15 +164,21 @@
     #rulePreview .detail { display: block; font-size: 12px; line-height: 16px; }
 
     /* Groups from folders */
-    #folderList { max-height: 34vh; overflow: auto; margin: 0 calc(-1 * var(--luna-list-footer-inset)); padding: 0 var(--luna-list-footer-inset); border-bottom: var(--stroke); }
-    #folderList .fl { display: flex; align-items: center; gap: 8px; min-height: 24px; }
-    #folderList .fl + .fl { border-top: var(--stroke); }
-    #folderList .fl label { display: flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
-    #folderList .fl .fname { color: var(--luna-list-color-text-row); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #folderList .fl .fdet { flex: 1; min-width: 0; color: var(--luna-list-color-text-detail); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #folderList .fl .fsub { flex: none; color: var(--luna-list-color-text-detail); font-size: 12px; }
+    .flist { max-height: 34vh; overflow: auto; margin: 0 calc(-1 * var(--luna-list-footer-inset)); padding: 0 var(--luna-list-footer-inset); border-bottom: var(--stroke); }
+    .flist .fl { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+    .flist .fl + .fl { border-top: var(--stroke); }
+    .flist .fl label { display: flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
+    .flist .fl .fname { color: var(--luna-list-color-text-row); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .flist .fl .fdet { flex: 1; min-width: 0; color: var(--luna-list-color-text-detail); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .flist .fl .fsub { flex: none; color: var(--luna-list-color-text-detail); font-size: 12px; }
     .fnames { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-    #folderList input { flex: none; margin: 0; accent-color: var(--luna-list-tools-toggle-selected); }
+    .flist input { flex: none; margin: 0; accent-color: var(--luna-list-tools-toggle-selected); }
+
+    .flist .pchip { flex: none; width: 10px; height: 10px; border: var(--stroke); }
+    .prow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 0; border-bottom: var(--stroke); }
+    .prow .pname { color: var(--luna-list-color-text-row); }
+    .prow .chips { flex: 1 1 200px; }
+    .prow .field, .prow .tbtn { height: 22px; max-width: 220px; }
 
     .view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
@@ -216,6 +222,7 @@
     .links button:hover { opacity: 1; color: var(--luna-list-tools-text-hover); }
     .links button[aria-pressed="true"] { background: var(--luna-list-tools-toggle-selected); color: var(--luna-list-tools-text-hover); opacity: 1; }
     .links button:focus { outline-offset: -1px; }
+    .links.flat { flex: none; grid-template-rows: 14px; grid-auto-flow: column; padding: 1px; }
     /* Hide and Focus: two small toggles under the links. */
     .gview { display: flex; flex-direction: column; gap: 2px; }
     .gview button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 16px; border-radius: var(--luna-list-tools-toggle-radius); color: var(--luna-list-tools-text); opacity: 0.55; }
@@ -355,12 +362,23 @@
       <div class="footer" id="foldersPanel" role="group" aria-labelledby="foldersHeading" hidden>
         <div class="fhead" id="foldersHeading">Groups from folders</div>
         <div class="frows">
-          <div id="folderList" role="group" aria-label="Folders"></div>
+          <div class="flist" id="folderList" role="group" aria-label="Folders"></div>
           <div class="frow"><span id="folderNamesLabel">Group names</span><div class="fnames"><div class="toggle" id="folderNames" role="group" aria-labelledby="folderNamesLabel" aria-describedby="folderNamesHint"><button type="button" data-v="short">Folder name</button><button type="button" data-v="full">With parent folders</button></div><span class="detail" id="folderNamesHint">e.g. BGVs / Vocals BGVs</span></div></div>
           <div class="frow"><span id="folderLinksLabel">Links</span><div class="toggle" id="folderLinks" role="group" aria-labelledby="folderLinksLabel"></div></div>
           <div class="frow"><span>Sync</span><label class="check" style="margin:0"><input type="checkbox" id="keepInSync"> Keep in sync: tracks moved into a folder join its group, tracks moved out leave it</label></div>
         </div>
         <div class="actions"><button type="button" class="abtn" id="foldersMake">Make groups</button><button type="button" class="abtn" id="foldersCancel">Cancel</button><span class="detail" id="foldersWho" style="align-self:center"></span></div>
+      </div>
+      <div class="footer" id="presetPanel" role="group" aria-labelledby="presetHeading" hidden>
+        <div class="fhead" id="presetHeading">Build preset from template</div>
+        <div class="frows">
+          <div class="flist" id="presetList" role="group" aria-label="Groups in the preset"></div>
+          <div class="frow"><span>Pick</span><div class="chips"><button type="button" id="presetAll">Every folder</button><button type="button" id="presetNone">None</button></div></div>
+          <div class="frow"><span id="presetNamesLabel">Group names</span><div class="toggle" id="presetNames" role="group" aria-labelledby="presetNamesLabel"><button type="button" data-v="short">Folder name</button><button type="button" data-v="full">With parent folders</button></div></div>
+          <div class="frow"><label for="presetTemplate">For template</label><select class="field" id="presetTemplate"></select></div>
+          <div class="frow"><label for="presetName">Preset name</label><input class="field" id="presetName" type="text" spellcheck="false" autocomplete="off"></div>
+        </div>
+        <div class="actions"><button type="button" class="abtn" id="presetSave">Save preset</button><button type="button" class="abtn" id="presetCancel">Cancel</button><span class="detail" id="presetWho" style="align-self:center"></span></div>
       </div>
     </section>
 
@@ -377,6 +395,11 @@
           <h3>Group colors</h3>
           <label class="check"><input type="checkbox" id="folderColors"> Use the color of the folder a group is built from or named after</label>
           <p class="note">Only for groups you haven't given a color. A color picked in a group's menu always wins.</p>
+
+          <h3>Presets</h3>
+          <label class="check"><input type="checkbox" id="autoPreset"> Apply a template's preset by itself when Session Prep finishes a new mix</label>
+          <p class="note">Group Manager has to have been opened once since LUNA started. In other sessions, use Apply.</p>
+          <div id="presetRows"></div>
 
           <h3>Renaming and links</h3>
           <label class="check"><input type="checkbox" id="allowRecreate"> If LUNA won't rename a group or change its links in place, delete it and make it again</label>
@@ -435,6 +458,7 @@
   <script src="groups.js"></script>
   <script src="moves.js"></script>
   <script src="smart.js"></script>
+  <script src="presets.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

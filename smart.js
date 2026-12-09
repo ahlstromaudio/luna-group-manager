@@ -648,6 +648,7 @@
     matchingFolder,
     folderColorFor,
     applyPlans,
+    settleMembers,
     loadDefs,
     readDefs,
     saveDef,

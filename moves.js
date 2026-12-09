@@ -131,7 +131,7 @@
    *   change reaches them twice. Other links change each member once and nothing stacks.
    * - empty: a group with no members
    */
-  function overlaps(session, { tree = Luna.folderTree(session), on = G.groupsOn(session) } = {}) {
+  function overlaps(session, { tree = Luna.folderTree(session), on = G.groupsOn(session), smart = {} } = {}) {
     const cols = G.columns(session);
     const groupLabel = (c) => `${c.name} (${G.linkLetters(c.attributes)})${on && !on.has(c.id) ? ' [off]' : ''}`;
     const order = new Map(tree.rows.map((r, i) => [r.id, i]));
@@ -185,7 +185,8 @@
     }
 
     for (const c of cols) {
-      if (!c.members.length) out.push({ key: `empty:${c.id}`, kind: 'empty', text: `${c.name} has no members.`, rows: [], groups: [c.id] });
+      // A smart group that updates by itself is only waiting for tracks (a preset's unused folder).
+      if (!c.members.length && !smart[c.id]?.auto) out.push({ key: `empty:${c.id}`, kind: 'empty', text: `${c.name} has no members.`, rows: [], groups: [c.id] });
     }
     return out;
   }

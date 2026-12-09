@@ -218,6 +218,30 @@ Ready-made definitions in preferences, applied with one click: "Drums (category 
 "All vocals", "BGVs (subtype BGVs or name has bgv, harm, oohs)", "Guitars", "Keys and synths".
 Users can save their own from any smart group.
 
+### 7.4 Presets from session templates (agreed 2026-12-09)
+
+**Why:** set a template's groups up once; every mix made from it gets them without more work.
+
+- **Build:** open the template, ••• > Build preset from template. Every folder is ticked and
+  becomes a smart group with only a folder rule; untick any. Each takes the tracks directly in
+  its folder unless "subfolders" is ticked (so parents and children don't overlap). Smart groups
+  already in the session can go in too, with their own rules. A preset keeps each group's name,
+  links, color and rules, and is attached to a template.
+- **Apply by itself** (setting, on by default) when Session Prep's New Mix has finished and the
+  mix's template has a preset: members in one undo step, with a message naming the preset. Once
+  per mix. Never during playback, never in the template itself, and never in an older mix that
+  is only being opened again (more than an hour after New Mix finished).
+- **By hand:** any preset, in any session.
+- A group with a preset group's name is taken over, not duplicated: what it held beyond the rules
+  is pinned in. Groups not in the preset are never touched.
+- **Session Prep** writes record `newMix` in `com.ahlstromaudio.auto_sort`: `templateUid` and
+  `templateName` when the session is made, `at` (ISO text) last, when the run is over.
+
+Approaches considered: match on Session Prep's sorting preset (no change there, but two templates
+can share one); save the groups in the template itself (nothing to match, but every change means
+opening and saving the template); record the template (picked: exact, and presets change without
+touching the template). Offering instead of applying was the alternative to "by itself".
+
 ---
 
 ## 8. Features 5 to 8
