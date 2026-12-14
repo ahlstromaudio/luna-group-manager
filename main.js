@@ -54,7 +54,7 @@ function paintMessage() {
 
 // groupSwitch: header switches write LUNA's on/off list; on only after the experiment worked.
 // folderNames and keepInSync: the Groups from folders panel's last choices.
-const DEFAULT_SETTINGS = { syncSelection: true, defaultLinks: ['edit', 'mix'], allowRecreate: true, groupSwitch: false, showMoves: true, folderNames: 'short', keepInSync: true, templates: [], folderColors: true, autoPreset: true };
+const DEFAULT_SETTINGS = { syncSelection: true, defaultLinks: ['edit', 'mix'], allowRecreate: true, groupSwitch: false, showMoves: true, folderNames: 'short', keepInSync: true, templates: [], folderColors: true, autoPreset: true, headHeight: null };
 let settings = { ...DEFAULT_SETTINGS };
 
 function normalizeSettings(s) {
@@ -68,6 +68,7 @@ function normalizeSettings(s) {
   out.keepInSync = out.keepInSync !== false;
   out.folderColors = out.folderColors !== false;
   out.autoPreset = out.autoPreset !== false;
+  out.headHeight = Number.isFinite(out.headHeight) ? Math.round(out.headHeight) : null;
   out.templates = S.normalizeTemplates(out.templates);
   return out;
 }
@@ -258,6 +259,7 @@ function render() {
     renderQueued = false;
     if (paint) return; // never rebuild mid-drag; the drag ends with a render
     renderGrid();
+    applyHead();
     renderStrips();
   });
 }
@@ -312,6 +314,7 @@ function renderGrid() {
   hr.appendChild(corner);
   cols.forEach((c, i) => hr.appendChild(headerCell(c, i)));
   hr.appendChild(filler('th'));
+  for (const th of hr.children) th.appendChild(headGrip(th === corner));
   thead.appendChild(hr);
 
   const tbody = document.createElement('tbody');
@@ -470,6 +473,7 @@ function headerCell(c, i) {
   };
   // Drag to reorder.
   th.ondragstart = (e) => {
+    if (resizingHead) return e.preventDefault(); // the bottom edge resizes the header, it doesn't move the group
     e.dataTransfer.setData('text/plain', c.id);
     e.dataTransfer.effectAllowed = 'move';
     dragGroup = c.id;
@@ -2537,6 +2541,89 @@ async function refreshPresets() {
   renderPresets();
 }
 
+// ---- Header height: drag the bottom edge of the header band (the user's ask, 2026-12-13) -----------
+
+const HEAD_DEFAULT = 222;
+const HEAD_MAX = 480;
+let resizingHead = false;
+let headMin = 200; // what the header needs besides the name; measured once a header is drawn
+
+/** Kept within what the header needs and HEAD_MAX, and a third of the window at least for the rows. */
+function clampHead(h) {
+  const room = Math.max(headMin, Math.min(HEAD_MAX, window.innerHeight - 160));
+  return Math.round(Math.min(room, Math.max(headMin, h)));
+}
+function applyHead() {
+  const th = $('grid').querySelector('th.col');
+  const name = th?.querySelector('.gname');
+  // Everything but the name has a fixed size: the name keeps at least 40 px.
+  if (name && th.offsetHeight) headMin = Math.max(160, th.offsetHeight - name.offsetHeight + 40);
+  const h = clampHead(settings.headHeight ?? HEAD_DEFAULT);
+  document.documentElement.style.setProperty('--head', `${h}px`);
+  return h;
+}
+
+function headGrip(inCorner) {
+  const g = document.createElement('div');
+  g.className = 'headgrip';
+  g.title = 'Drag to make the group names taller or shorter. Double-click: back to the standard height.';
+  if (inCorner) {
+    g.tabIndex = 0;
+    g.dataset.focus = 'headgrip';
+    g.setAttribute('role', 'separator');
+    g.setAttribute('aria-orientation', 'horizontal');
+    g.setAttribute('aria-label', 'Header height');
+    g.setAttribute('aria-valuenow', String(parseInt(getComputedStyle(document.documentElement).getPropertyValue('--head'), 10) || HEAD_DEFAULT));
+    g.onkeydown = (e) => {
+      const step = { ArrowDown: 10, ArrowUp: -10 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      setHead(applyHead() + step * (e.shiftKey ? 3 : 1));
+    };
+  }
+  g.ondblclick = (e) => {
+    e.stopPropagation();
+    setHead(null);
+  };
+  g.onclick = (e) => e.stopPropagation(); // not a click on the group
+  g.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    resizingHead = true;
+    const y0 = e.clientY;
+    const h0 = applyHead();
+    document.body.classList.add('resizing-head');
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      const h = clampHead(h0 + ev.clientY - y0);
+      settings.headHeight = h;
+      document.documentElement.style.setProperty('--head', `${h}px`);
+    };
+    const stop = (ev) => {
+      if (ev?.pointerId !== undefined && ev.pointerId !== e.pointerId) return;
+      window.removeEventListener('pointermove', move);
+      for (const t of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(t, stop);
+      document.body.classList.remove('resizing-head');
+      // Let a click that follows the release land before the headers can be dragged again.
+      setTimeout(() => (resizingHead = false));
+      setHead(settings.headHeight);
+    };
+    window.addEventListener('pointermove', move);
+    for (const t of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(t, stop);
+  };
+  return g;
+}
+
+/** null: the standard height. Saved in LUNA's preferences, like the other settings. */
+function setHead(h) {
+  settings.headHeight = h === null ? null : clampHead(h);
+  if (settings.headHeight === HEAD_DEFAULT) settings.headHeight = null;
+  saveSettings();
+  const now = applyHead();
+  $('grid').querySelector('.headgrip[role="separator"]')?.setAttribute('aria-valuenow', String(now));
+}
+
 // ---- Strips (spec 8.1): trim, mute, solo and level per group ----------------------------------------------
 
 const TRIM_TAPER = Luna.Taper.named('+12'); // the strip's fader travels like LUNA's
@@ -3299,6 +3386,7 @@ async function connect() {
   window.addEventListener('focus', recheck);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && recheck());
   document.addEventListener('visibilitychange', renderStrips); // no meters while hidden
+  window.addEventListener('resize', () => resizingHead || applyHead());
   document.addEventListener('pointerdown', recheck, { capture: true, passive: true });
   // LUNA can drop this page's connection while it swaps sessions (Session Prep's New Mix). The SDK
   // reconnects by itself; then ask which session is open and bind it again from scratch.

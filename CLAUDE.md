@@ -5,7 +5,8 @@ A LUNA Add On for building, checking and using mix groups. Separate from Auto So
 UA's LUNA Builder SDK (`@uaudio/luna-builder-sdk` 3.1.2 Update 2). Plan: `GROUP-MANAGER-SPEC.md`
 (section numbers below refer to it).
 
-Current version: **0.4.0** (2026-12-09): strips that work like VCAs, groups without links. 0.3.0
+Current version: **0.4.1** (2026-12-13): header height. 0.4.0 (2026-12-09): strips that work like VCAs,
+groups without links. 0.3.0
 (2026-12-09): presets from templates. 0.2.0 (2026-12-09): milestones 3, 4a and 4b, the backlog below. 0.1.1
 (2026-12-04): the ui-kit look. 0.1.0 (2026-12-03): milestones 1 and 2.
 - **Milestone 1 built.** Checks 1 to 4 run in LUNA on 2026-12-03 (answers below).
@@ -39,7 +40,14 @@ Current version: **0.4.0** (2026-12-09): strips that work like VCAs, groups with
 - **Milestone 5 built** (2026-12-09): the Strips view. Works in LUNA, with
   holding faders and groups without links (verify 15, 16).
 
-**Next:** milestone 6 (copy plugins, group sets, quick link).
+**Milestone 6 skipped** (2026-12-13, the user's call): copying plugins is LUNA's own (spec 8.2);
+group sets overlap presets and quick link overlaps LUNA's selection grouping.
+- **Header height** (2026-12-13, the user's ask; works in LUNA): drag the bottom edge of the grid's header
+  band (`.headgrip` on every header cell; the corner's takes arrow keys). Double-click: standard
+  222 px. Saved as `settings.headHeight` (null = standard). At least what the header needs plus 40 px
+  for the name (`headMin`, measured), at most 480 px and the window's height minus 160 px.
+
+**Next:** nothing planned. Open: automation with strips (verify 15), Session Prep 0.7.1's release.
 Report the text-value bug (verify 4b, check 5) to UA.
 
 ## Backlog (the user's notes, 2026-12-08; to talk through before building)
@@ -412,7 +420,7 @@ Settings > Troubleshooting has the tools. Record each answer here.
    - Not measured: a group that is off or has no Mix link (one undo step?), members at different
      levels, one holding while the rest move (`unevenFaders`, added since: what a member at the top
      of its fader does), solos (`allSolosInOneStep`, added since), automation in Write/Touch/Latch.
-8. `effect.copyTo` in a transaction: one undo step?
+8. `effect.copyTo` in a transaction: not needed (copying plugins dropped, spec 8.2).
 9. Reading `com.ahlstromaudio.auto_sort.tracks` in real LUNA, and `onChange` for `lastRun.at` while Auto Sort runs (needs Auto Sort to write `lastRun`).
 10. Window and editor targets both work; `run_hidden` keeps the page alive while hidden.
 11. Milestone 4a in LUNA: groups from folders is one undo step and the new groups come out on

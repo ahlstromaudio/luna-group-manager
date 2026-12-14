@@ -223,6 +223,10 @@
     .corner .session { color: var(--luna-list-color-text-title); }
     .corner .counts { color: var(--luna-list-color-text-index); }
     .corner .sel { color: var(--luna-list-color-text-row); }
+    /* The bottom edge of the header band: drag it to change the header's height. */
+    .headgrip { position: absolute; left: 0; right: 0; bottom: -3px; height: 7px; z-index: 5; cursor: row-resize; }
+    .headgrip:hover, .headgrip:focus-visible, body.resizing-head .headgrip { background: linear-gradient(transparent 2px, var(--luna-list-footer-action-border) 2px, var(--luna-list-footer-action-border) 4px, transparent 4px); }
+    body.resizing-head, body.resizing-head * { cursor: row-resize !important; }
     #grid th.col { width: var(--cell); min-width: var(--cell); max-width: var(--cell); border-left: var(--stroke); cursor: grab; }
     #grid th.corner + th.col { border-left: 0; }
     #grid th.col:hover { background: var(--luna-list-tools-field); }

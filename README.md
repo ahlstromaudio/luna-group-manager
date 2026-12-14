@@ -39,6 +39,8 @@ The plan is in [GROUP-MANAGER-SPEC.md](GROUP-MANAGER-SPEC.md). Version 0.1 cover
   asks first). Drag headers to reorder.
 - **New group** from the selection in the grid, or LUNA's when nothing is selected here,
   with a suggested name.
+- **Header height.** Drag the bottom edge of the group headers to show longer names; double-click
+  it for the standard height.
 - **Filter** rows by name, folder or category. Expand or collapse every folder, and Settings,
   are in the ••• menu.
 - **Live.** Changes made in LUNA show at once, and the selection follows LUNA's both ways.

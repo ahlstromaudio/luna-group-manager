@@ -272,6 +272,11 @@ The level shown is the loudest member's, not a sum: LUNA's meter scale isn't doc
 
 ### 8.2 Copy plugins across a group (feature 6)
 
+**Dropped 2026-12-13 (the user's call):** LUNA already copies plugins and plugin strips, and a copy
+here would be less intuitive (LUNA's `move_insert` carries the plugin's automation and shuffles an
+occupied slot down instead of replacing it). The plan below is kept for reference.
+
+
 - Pick a source member and which of its insert slots to copy.
 - For each other member: `effect.copyTo` into the same slot index, or the first empty slot
   (setting). A slot already holding a plugin is skipped unless "Replace" is ticked.
