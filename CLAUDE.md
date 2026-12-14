@@ -126,6 +126,7 @@ A wait that returns true once started reads the result before the script finishe
 | `groups.js` | `GMGroups`, no DOM: grid rows and columns, cell states, membership plans, create, rename/links (raw set, else recreate), reorder, group colors, raw dumps, checks 1 and 2 |
 | `main.js` | The window: Grid, Strips and Settings views, painting, header menu, dialogs, selection sync, troubleshooting |
 | `index.html` | Layout and styles: the LUNA look from UA's ui-kit (luna style, list window pattern), every value from `vendor/ua-ui-kit/list-window-tokens.css` |
+| `icon.png`, `icon.svg` | The Add On's icon (manifest `icon`, 512 px, transparent corners), made 2026-12-13 from `icon.svg` with headless Chrome: the membership grid, three group chips in Session Prep's icon colors, tracks in its gold. LUNA stores it but doesn't draw it in its menus yet |
 | `tests/helpers.js` | Sets the `Luna` global, loads the logic files, connects the mix fixture |
 | `tests/fixtures/mix.js` | Mix-template session: nested folders, 5 groups (an overlap on Mix, an empty one), LUNA labels on 3 tracks, Auto Sort data. `autoSort` option: `'schema1'` (default), `'categories'`, `'schema2'`, `null` |
 | `tests/facts.test.js`, `tests/groups.test.js`, `tests/moves.test.js`, `tests/onoff.test.js`, `tests/smart.test.js`, `tests/session.test.js`, `tests/hide.test.js`, `tests/presets.test.js`, `tests/strips.test.js` | 168 tests |

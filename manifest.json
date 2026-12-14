@@ -27,5 +27,6 @@
         "Workflow",
         "Mixing & Mastering"
     ],
+    "icon": "icon.png",
     "screenshot": "screenshot.png"
 }
