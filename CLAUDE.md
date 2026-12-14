@@ -5,7 +5,7 @@ A LUNA Add On for building, checking and using mix groups. Separate from Auto So
 UA's LUNA Builder SDK (`@uaudio/luna-builder-sdk` 3.1.2 Update 2). Plan: `GROUP-MANAGER-SPEC.md`
 (section numbers below refer to it).
 
-Current version: **0.4.1** (2026-12-13): header height. 0.4.0 (2026-12-09): strips that work like VCAs,
+Current version: **0.4.2** (2026-12-14): first-run tour. 0.4.1 (2026-12-13): header height. 0.4.0 (2026-12-09): strips that work like VCAs,
 groups without links. 0.3.0
 (2026-12-09): presets from templates. 0.2.0 (2026-12-09): milestones 3, 4a and 4b, the backlog below. 0.1.1
 (2026-12-04): the ui-kit look. 0.1.0 (2026-12-03): milestones 1 and 2.
