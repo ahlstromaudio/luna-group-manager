@@ -121,7 +121,7 @@ npm install
 npm test                  # against the mock engine, no LUNA needed
 npx ua-builder serve      # http://localhost:8790/, against a running LUNA
 npx ua-builder install    # link this folder into LUNA's Add Ons folder
-npx ua-builder pack       # build luna-group-manager.lunaaddon
+npm run pack              # build luna-group-manager.lunaaddon (only the shipping files)
 ```
 
 | File | What it is |

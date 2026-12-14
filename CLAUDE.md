@@ -105,7 +105,7 @@ npm test                         # vitest against Luna.MockEngine
 npx ua-builder serve             # http://localhost:8790/
 npx ua-builder probe "http://localhost:8790/" --mock tests/fixtures/mix.js \
   --wait "<js>" --expr "<js>" --settle 400 --screenshot out.png
-npx ua-builder pack
+npm run pack                     # -> luna-group-manager.lunaaddon, only the shipping files (scripts/pack.mjs: add a new script file to its SHIP list)
 npx ua-builder install
 ```
 

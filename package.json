@@ -9,7 +9,7 @@
     "test:watch": "vitest",
     "serve": "ua-builder serve",
     "install-addon": "ua-builder install",
-    "pack": "ua-builder pack"
+    "pack": "node scripts/pack.mjs"
   },
   "devDependencies": {
     "@uaudio/luna-builder-sdk": "file:../sdk/luna-builder-sdk",
