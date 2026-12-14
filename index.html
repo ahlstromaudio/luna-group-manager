@@ -327,6 +327,18 @@
     #dialog p { margin: 0; line-height: 18px; color: var(--luna-list-color-text-detail); user-select: text; -webkit-user-select: text; }
     #dialog p:empty { display: none; }
     #dialog .actions { justify-content: flex-end; padding-bottom: var(--luna-list-footer-section-gap); }
+    /* The first-run tour (tutorial.js): a ring around one part of the window, the rest dimmed. */
+    #tour { position: fixed; inset: 0; z-index: 70; }
+    #tour .tour-shade { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); }
+    #tour:not(.dim) .tour-shade { display: none; }
+    #tour .tour-ring { position: fixed; border: 2px solid var(--luna-list-footer-action-border); border-radius: var(--luna-list-size-radius); box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.6); pointer-events: none; transition: left .15s, top .15s, width .15s, height .15s; }
+    #tour .tour-card { position: fixed; width: 360px; padding: 12px var(--luna-list-footer-inset) var(--luna-list-footer-section-gap); background: var(--luna-list-color-list-body); border: var(--stroke); border-radius: var(--luna-list-size-radius); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6); }
+    #tour .tour-count { color: var(--luna-list-color-text-index); text-transform: uppercase; }
+    #tour .tour-title { margin: 4px 0 6px; color: var(--luna-list-color-text-row); font-size: 13px; }
+    #tour .tour-text { margin: 0 0 12px; line-height: 18px; color: var(--luna-list-color-text-detail); user-select: text; -webkit-user-select: text; }
+    #tour .tour-row { display: flex; gap: 6px; align-items: center; }
+    #tour .tour-gap { flex: 1; }
+    #tour .abtn.quiet,
     #dialog .abtn.quiet { background: var(--luna-list-tools-field); border-color: var(--luna-list-color-border); }
 
     /* ---- Settings ---- */
@@ -444,6 +456,9 @@
           <label class="check"><input type="checkbox" id="allowRecreate"> If LUNA won't rename a group or change its links in place, delete it and make it again</label>
           <p class="note">The group keeps its members, links and place in the list. It takes two undo steps instead of one.</p>
 
+          <h3>Help</h3>
+          <div><button type="button" class="tbtn" id="replayTour">Take the tour</button></div>
+
           <h3>Session Prep</h3>
           <div id="asStatus">Session Prep data: …</div>
           <p class="note">When Session Prep (formerly Auto Sort) has sorted this session, its categories and subtypes are used for the grid's tags and for groups by rule. Group Manager only reads them.</p>
@@ -500,6 +515,7 @@
   <script src="smart.js"></script>
   <script src="presets.js"></script>
   <script src="strips.js"></script>
+  <script src="tutorial.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

@@ -54,7 +54,7 @@ function paintMessage() {
 
 // groupSwitch: header switches write LUNA's on/off list; on only after the experiment worked.
 // folderNames and keepInSync: the Groups from folders panel's last choices.
-const DEFAULT_SETTINGS = { syncSelection: true, defaultLinks: ['edit', 'mix'], allowRecreate: true, groupSwitch: false, showMoves: true, folderNames: 'short', keepInSync: true, templates: [], folderColors: true, autoPreset: true, headHeight: null };
+const DEFAULT_SETTINGS = { syncSelection: true, defaultLinks: ['edit', 'mix'], allowRecreate: true, groupSwitch: false, showMoves: true, folderNames: 'short', keepInSync: true, templates: [], folderColors: true, autoPreset: true, headHeight: null, tutorialSeen: false };
 let settings = { ...DEFAULT_SETTINGS };
 
 function normalizeSettings(s) {
@@ -68,6 +68,7 @@ function normalizeSettings(s) {
   out.keepInSync = out.keepInSync !== false;
   out.folderColors = out.folderColors !== false;
   out.autoPreset = out.autoPreset !== false;
+  out.tutorialSeen = out.tutorialSeen === true;
   out.headHeight = Number.isFinite(out.headHeight) ? Math.round(out.headHeight) : null;
   out.templates = S.normalizeTemplates(out.templates);
   return out;
@@ -105,6 +106,7 @@ function saveSettings() {
 }
 
 function bindSettingsControls() {
+  $('replayTour').onclick = () => tour().start();
   $('syncSelection').checked = settings.syncSelection;
   $('syncSelection').onchange = () => {
     settings.syncSelection = $('syncSelection').checked;
@@ -260,6 +262,8 @@ function render() {
     if (paint) return; // never rebuild mid-drag; the drag ends with a render
     renderGrid();
     applyHead();
+    maybeFirstTour();
+    if (tourRunner?.running) tourRunner.place();
     renderStrips();
   });
 }
@@ -1239,6 +1243,7 @@ function openMoreMenu() {
         render();
       }).setAttribute('aria-label', `Show what moves: ${settings.showMoves ? 'on' : 'off'}`);
       item('Show all tracks', () => showAllHidden()).disabled = !session || hiddenKey(hiddenNow()) === '';
+      item('Take the tour', () => tour().start());
       if (!viewing('settings')) item('Settings…', () => showView('settings'));
       else item(mainView === 'strips' ? 'Back to the strips' : 'Back to the grid', () => showView(mainView));
     },
@@ -2541,6 +2546,32 @@ async function refreshPresets() {
   renderPresets();
 }
 
+// ---- The first-run tour (tutorial.js) -----------------------------------------------------------
+
+let tourRunner = null;
+let tourReady = false; // preferences are loaded, so tutorialSeen is LUNA's answer, not the cache's
+/** ••• > Take the tour and Settings > Help start it again. */
+function tour() {
+  tourRunner ??= GMTour.create({
+    before: () => {
+      closeMenu();
+      if (viewing('settings') || mainView !== 'grid') showView('grid');
+    },
+    onDone: () => {
+      if (settings.tutorialSeen) return;
+      settings.tutorialSeen = true;
+      saveSettings();
+    },
+  });
+  return tourRunner;
+}
+/** The first time the window shows a session's grid. */
+function maybeFirstTour() {
+  if (!tourReady || settings.tutorialSeen || tourRunner?.running || !session || dialogOpen) return;
+  tourReady = false;
+  requestAnimationFrame(() => tour().start());
+}
+
 // ---- Header height: drag the bottom edge of the header band (the user's ask, 2026-12-13) -----------
 
 const HEAD_DEFAULT = 222;
@@ -3371,6 +3402,7 @@ async function connect() {
   }
   Luna.bindShortcuts(luna);
   await loadPreferences();
+  tourReady = true;
   await Promise.all([loadPresets(), loadTemplates()]);
   bindSettingsControls();
   await luna.sessions.ready();

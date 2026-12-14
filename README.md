@@ -32,7 +32,8 @@ what's missing, and change it with a click.
   solo. Turn off all of a group's links and only its strip moves it.
 - **Hide and focus** a group's tracks from its header.
 
-Every change is one undo step in LUNA, and changes made in LUNA show at once.
+Every change is one undo step in LUNA, and changes made in LUNA show at once. A one-minute tour
+shows the window the first time it opens; take it again from ••• > Take the tour.
 
 ## Works with Session Prep
 

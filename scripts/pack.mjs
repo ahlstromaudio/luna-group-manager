@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SHIP = [
   'manifest.json', 'index.html', 'icon.png', 'screenshot.png', 'LICENSE', 'README.md',
-  'facts.js', 'groups.js', 'moves.js', 'smart.js', 'presets.js', 'strips.js', 'main.js',
+  'facts.js', 'groups.js', 'moves.js', 'smart.js', 'presets.js', 'strips.js', 'tutorial.js', 'main.js',
   'vendor',
 ];
 // LUNA names the installed folder from the manifest's package_name ("Group Manager"), not this.

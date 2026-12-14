@@ -124,12 +124,13 @@ A wait that returns true once started reads the result before the script finishe
 | `presets.js` | `GMPresets`, no DOM: presets from session templates: the stored list, building, planning and applying, Session Prep's `newMix` record, when to apply by itself |
 | `strips.js` | `GMStrips`, no DOM: group trim (`beginTrim`), mute and solo, group level, and the group fader check (verify 7) |
 | `groups.js` | `GMGroups`, no DOM: grid rows and columns, cell states, membership plans, create, rename/links (raw set, else recreate), reorder, group colors, raw dumps, checks 1 and 2 |
+| `tutorial.js` | `GMTour`, the first-run tour (2026-12-14, the user's ask, like Session Prep's; works in LUNA): `STEPS` (`target` CSS selector, none or off screen = centered card; title, text) and `create({ before, onDone })`. Shown once on the first grid with a session after LUNA's preferences load (`settings.tutorialSeen`); replay from ••• > Take the tour and Settings > Help. No ? button, so the top tools keep their size |
 | `main.js` | The window: Grid, Strips and Settings views, painting, header menu, dialogs, selection sync, troubleshooting |
 | `index.html` | Layout and styles: the LUNA look from UA's ui-kit (luna style, list window pattern), every value from `vendor/ua-ui-kit/list-window-tokens.css` |
 | `icon.png`, `icon.svg` | The Add On's icon (manifest `icon`, 512 px, transparent corners), made 2026-12-13 from `icon.svg` with headless Chrome: the membership grid, three group chips in Session Prep's icon colors, tracks in its gold. LUNA stores it but doesn't draw it in its menus yet |
 | `tests/helpers.js` | Sets the `Luna` global, loads the logic files, connects the mix fixture |
 | `tests/fixtures/mix.js` | Mix-template session: nested folders, 5 groups (an overlap on Mix, an empty one), LUNA labels on 3 tracks, Auto Sort data. `autoSort` option: `'schema1'` (default), `'categories'`, `'schema2'`, `null` |
-| `tests/facts.test.js`, `tests/groups.test.js`, `tests/moves.test.js`, `tests/onoff.test.js`, `tests/smart.test.js`, `tests/session.test.js`, `tests/hide.test.js`, `tests/presets.test.js`, `tests/strips.test.js` | 168 tests |
+| `tests/facts.test.js`, `tests/groups.test.js`, `tests/moves.test.js`, `tests/onoff.test.js`, `tests/smart.test.js`, `tests/session.test.js`, `tests/hide.test.js`, `tests/presets.test.js`, `tests/strips.test.js`, `tests/tutorial.test.js` | 171 tests |
 
 Classic `<script>` globals and a vendored `vendor/luna.global.js`, like Auto Sort.
 
